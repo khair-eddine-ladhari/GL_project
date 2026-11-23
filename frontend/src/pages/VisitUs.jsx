@@ -10,12 +10,14 @@ import {
 } from '../components/Icons.jsx'
 import HospitalAssistant from '../components/HospitalAssistant.jsx'
 import { EASE, cx, revealUp } from '../components/ui.jsx'
+import Chatbot from '../components/Chatbot.jsx'
 
 const steps = [
   { title: 'Call or visit reception.', text: 'Bring an ID and your hospital card if you have one.' },
   { title: 'A doctor schedules you.', text: 'They choose the right department and time.' },
   { title: 'You get a confirmation.', text: 'By SMS or a call from our team.' },
 ]
+
 
 const container = 'mx-auto w-[min(1200px,100%-32px)]'
 const spring = { type: 'spring', stiffness: 260, damping: 22 }
@@ -571,7 +573,9 @@ export default function VisitUs() {
             </motion.div>
           )}
         </AnimatePresence>
+        
       </div>
+      <Chatbot />
     </div>
   )
 }

@@ -13,7 +13,9 @@ from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 from google import genai
-
+from pinecone import Pinecone, DenseVectorQuery
+from sentence_transformers import SentenceTransformer
+from fastapi.middleware.cors import CORSMiddleware
 load_dotenv()
 
 MODEL = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
@@ -56,6 +58,16 @@ app.add_middleware(
 _client = None
 
 
+# Embedding model
+model = SentenceTransformer("all-MiniLM-L6-v2")
+
+# Pinecone
+pc = Pinecone(api_key=os.getenv("PINECONE_API_KEY"))
+index = pc.Index(os.getenv("PINECONE_INDEX_NAME", "hospital-embeddings"))
+
+NAMESPACE = "hospital-demo"
+
+
 class ChatRequest(BaseModel):
     message: str = Field(min_length=1, max_length=1000)
 
@@ -77,6 +89,37 @@ def get_client():
             http_options={"timeout": TIMEOUT_MS},
         )
     return _client
+
+
+
+def search_knowledge(question: str, top_k: int = 3):
+    # Generate question embedding
+    embedding = model.encode(
+        question,
+        normalize_embeddings=True
+    ).tolist()
+
+    # Search Pinecone
+    response = index.documents.search(
+        namespace=NAMESPACE,
+        top_k=top_k,
+        score_by=[
+            DenseVectorQuery(
+                field="embedding",
+                values=embedding
+            )
+        ],
+        include_fields=["text"]
+    )
+
+    # Extract retrieved information
+    results = []
+
+    for match in response.matches:
+        if match.score >= 0.35:
+            results.append(match.text)
+
+    return results
 
 
 @app.get("/api/health")
