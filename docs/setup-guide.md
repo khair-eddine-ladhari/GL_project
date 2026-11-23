@@ -114,11 +114,14 @@ Rules that matter:
 
 - `DB_URL` may omit the query string; the API appends `useSSL=false`,
   `allowPublicKeyRetrieval=true`, `serverTimezone=UTC` and `characterEncoding=utf8`.
-- `ADMIN_PASSWORD` is used **only** when no usable administrator exists. If it is empty, a random
-  password is generated and printed once. It is never stored in plain text.
-- A working administrator's password is never reset on later starts. An inactive administrator is
-  reactivated without changing the password. If `ADMIN_EMAIL` belongs to a DOCTOR account, startup
-  reports the conflict and changes nothing: choose another address.
+- `ADMIN_PASSWORD` is applied **once**: the bootstrap account is created with it when missing, or
+  its password is updated once when the account already exists (that account's sessions are
+  revoked). The value is hashed with PBKDF2 and never stored in plain text.
+- A password changed later in the application is never reverted on restart, and repeated starts never
+  create a duplicate account. If `ADMIN_PASSWORD` is empty, a random password is generated and
+  printed once when the account is created; an existing password is then left untouched. An inactive
+  administrator is reactivated without changing the password. If `ADMIN_EMAIL` belongs to a DOCTOR
+  account, startup reports the conflict and changes nothing: choose another address.
 - Passwords must be at least 8 characters and contain a letter and a digit. They are read exactly as
   typed; leading and trailing spaces are significant.
 - `.env` is ignored by Git; never commit it.

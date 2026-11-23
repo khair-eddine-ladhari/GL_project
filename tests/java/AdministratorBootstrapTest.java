@@ -51,6 +51,7 @@ public final class AdministratorBootstrapTest {
         inactiveAdministratorIsReactivatedWithoutReset();
         doctorWithAdminEmailIsNeverModified();
         legacyPlaceholderIsReplaced();
+        configuredPasswordIsAppliedOnce();
         multipleAdministratorsArePreserved();
         concurrentStartupCreatesOneAdministrator();
 
@@ -138,6 +139,32 @@ public final class AdministratorBootstrapTest {
         check(passwordWorks(db, ADMIN_EMAIL, ADMIN_PASSWORD),
             "legacy placeholder: the configured password works");
         check(active(db, ADMIN_EMAIL), "legacy placeholder: the administrator is active");
+        drop(db);
+    }
+
+    /**
+     * A database that already holds a working administrator must still pick up the
+     * configured ADMIN_PASSWORD, but only once: a password the administrator changes
+     * afterwards must survive later starts.
+     */
+    private static void configuredPasswordIsAppliedOnce() throws Exception {
+        String db = fresh("sync");
+        createLegacyUsersTable(db);
+        insertLegacyUser(db, ADMIN_EMAIL, PasswordHasher.hash("Previous12345"), "ADMIN", 1);
+
+        configure(db, ADMIN_EMAIL, ADMIN_PASSWORD);
+        migrate();
+        check(passwordWorks(db, ADMIN_EMAIL, ADMIN_PASSWORD),
+            "existing administrator: the configured password replaces the previous one");
+        check(active(db, ADMIN_EMAIL), "existing administrator: the account stays active");
+
+        String changed = PasswordHasher.hash("Changed12345");
+        exec(db, "UPDATE users SET password_hash = '" + changed + "' WHERE email = '" + ADMIN_EMAIL + "'");
+        migrate();
+        check(passwordWorks(db, ADMIN_EMAIL, "Changed12345"),
+            "existing administrator: a password changed later is not reverted on restart");
+        check(count(db, "SELECT COUNT(*) FROM users WHERE role = 'ADMIN'") == 1,
+            "existing administrator: applying the password creates no duplicate account");
         drop(db);
     }
 

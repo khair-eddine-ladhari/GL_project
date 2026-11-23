@@ -39,7 +39,7 @@ copy .env.example .env
 | `CORS_ORIGINS` | localhost/127.0.0.1 on 5173 and 3000 | Comma-separated allowlist |
 | `SESSION_HOURS` | `12` | Session lifetime |
 | `ADMIN_EMAIL` | `admin@haven.local` | Bootstrap administrator email |
-| `ADMIN_PASSWORD` | random, printed once | Bootstrap administrator password |
+| `ADMIN_PASSWORD` | random, printed once | Applied once to the bootstrap administrator |
 | `AI_SERVICE_URL` | `http://127.0.0.1:8000/api/chat` | Python assistant endpoint |
 | `AI_TIMEOUT_SECONDS` | `25` | Assistant timeout |
 | `AUTO_MIGRATE` | `true` | Run the add-only migration on start |

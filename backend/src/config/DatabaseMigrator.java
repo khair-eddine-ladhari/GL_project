@@ -20,13 +20,20 @@ import java.util.Map;
 /**
  * Additive, idempotent database migration.
  *
- * Nothing is dropped and no existing row is overwritten. Tables and columns are
- * created only when missing, so an existing hospital_db from the original dump
- * is upgraded in place.
+ * Nothing is dropped. Tables and columns are created only when missing, so an
+ * existing hospital_db from the original dump is upgraded in place. The only
+ * row-level change is the administrator bootstrap, which may set the password of
+ * the bootstrap account once (see {@link #ensureAdministrator}).
  */
 public final class DatabaseMigrator {
 
     private static final SecureRandom RANDOM = new SecureRandom();
+
+    /**
+     * Records that the configured ADMIN_PASSWORD was already applied, so a restart
+     * never undoes a password the administrator changed from the application.
+     */
+    private static final String BOOTSTRAP_MARKER_KEY = "admin_bootstrap_password_applied";
 
     private DatabaseMigrator() {
     }
@@ -332,23 +339,30 @@ public final class DatabaseMigrator {
      *
      * <p>Rules, in order:</p>
      * <ul>
-     *   <li>If an active administrator with a real password hash exists, nothing is
-     *       changed (repeated starts never reset a working password).</li>
      *   <li>An existing account at ADMIN_EMAIL that is not an administrator is never
      *       modified: its role and password stay as they are, and startup reports the
      *       conflict so the operator can choose another address.</li>
-     *   <li>An administrator with a legacy placeholder hash gets a real password; an
-     *       inactive administrator with a usable hash is reactivated, not reset.</li>
-     *   <li>If no active usable administrator exists and ADMIN_EMAIL is free, the
-     *       bootstrap account is created.</li>
+     *   <li>If ADMIN_EMAIL is free, the bootstrap account is created as an active
+     *       administrator with ADMIN_PASSWORD, or with a random password printed once
+     *       when ADMIN_PASSWORD is empty.</li>
+     *   <li>An administrator with a legacy placeholder hash gets a real password.</li>
+     *   <li>ADMIN_PASSWORD is applied once to an existing administrator: the first start
+     *       after it is configured replaces the password and revokes that account's
+     *       sessions. A password changed later in the application is never reverted,
+     *       because the marker row is already present.</li>
+     *   <li>An inactive administrator is reactivated without touching the password.</li>
      * </ul>
      */
     private static void ensureAdministrator(Connection con, PrintStream log) throws SQLException {
         UserDAO users = new UserDAO();
         users.renameDefaultAdminTitle();
         String email = AppConfig.initialAdminEmail();
-
-        if (users.countActiveUsableAdmins(con) > 0) return;
+        String configured = AppConfig.initialAdminPassword();
+        boolean generated = configured == null || configured.isBlank();
+        if (!generated && !PasswordHasher.isStrongEnough(configured)) {
+            throw new SQLException("ADMIN_PASSWORD must be at least 8 characters and contain"
+                + " a letter and a number.");
+        }
 
         model.User existing = users.findByEmail(con, email);
         if (existing != null && !"ADMIN".equals(existing.getRole())) {
@@ -357,17 +371,12 @@ public final class DatabaseMigrator {
                 + " free address (or reset that account with tool.SetPassword) and start again.");
         }
 
-        boolean needsPassword = existing == null || PasswordHasher.isLegacy(existing.getPasswordHash());
-        String password = null;
-        if (needsPassword) {
-            String configured = AppConfig.initialAdminPassword();
-            boolean generated = configured == null || configured.isBlank();
-            if (!generated && !PasswordHasher.isStrongEnough(configured)) {
-                throw new SQLException("ADMIN_PASSWORD must be at least 8 characters and contain"
-                    + " a letter and a number.");
-            }
-            password = generated ? randomPassword() : configured;
-        }
+        boolean usableHash = existing != null && !PasswordHasher.isLegacy(existing.getPasswordHash());
+        boolean placeholder = existing != null && !usableHash;
+        boolean applied = readSetting(con, BOOTSTRAP_MARKER_KEY) != null;
+        boolean applyConfigured = existing != null && usableHash && !generated && !applied;
+        boolean needsPassword = existing == null || placeholder || applyConfigured;
+        String password = needsPassword ? (generated ? randomPassword() : configured) : null;
 
         con.setAutoCommit(false);
         try {
@@ -377,11 +386,18 @@ public final class DatabaseMigrator {
             } else if (needsPassword) {
                 users.updatePassword(con, existing.getId(), PasswordHasher.hash(password));
                 users.setActive(con, existing.getId(), true);
-                log.println("Replaced the unusable placeholder password of " + email + ".");
-            } else {
+                revokeSessions(con, existing.getId());
+                if (placeholder) {
+                    log.println("Replaced the unusable placeholder password of " + email + ".");
+                } else {
+                    log.println("Applied the configured ADMIN_PASSWORD to " + email
+                        + "; earlier sessions for that account were revoked.");
+                }
+            } else if (!existing.isActive()) {
                 users.setActive(con, existing.getId(), true);
                 log.println("Reactivated the existing administrator " + email + " (password unchanged).");
             }
+            if (needsPassword && !generated) writeSetting(con, BOOTSTRAP_MARKER_KEY, "1");
             con.commit();
         } catch (SQLException | RuntimeException e) {
             con.rollback();
@@ -410,6 +426,34 @@ public final class DatabaseMigrator {
         StringBuilder sb = new StringBuilder(14);
         for (int i = 0; i < 14; i++) sb.append(alphabet.charAt(RANDOM.nextInt(alphabet.length())));
         return sb.append("7a").toString();
+    }
+
+    private static String readSetting(Connection con, String key) throws SQLException {
+        try (PreparedStatement st = con.prepareStatement(
+                "SELECT setting_value FROM hospital_settings WHERE setting_key = ?")) {
+            st.setString(1, key);
+            try (ResultSet rs = st.executeQuery()) {
+                return rs.next() ? rs.getString(1) : null;
+            }
+        }
+    }
+
+    private static void writeSetting(Connection con, String key, String value) throws SQLException {
+        try (PreparedStatement st = con.prepareStatement(
+                "INSERT INTO hospital_settings (setting_key, setting_value) VALUES (?, ?)"
+                    + " ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)")) {
+            st.setString(1, key);
+            st.setString(2, value);
+            st.executeUpdate();
+        }
+    }
+
+    /** A password reset must also invalidate tokens issued with the previous password. */
+    private static void revokeSessions(Connection con, long userId) throws SQLException {
+        try (PreparedStatement st = con.prepareStatement("DELETE FROM auth_sessions WHERE user_id = ?")) {
+            st.setLong(1, userId);
+            st.executeUpdate();
+        }
     }
 
     private static boolean hasColumn(Connection con, String table, String column) throws SQLException {
