@@ -1,0 +1,7 @@
+# Verified together in a clean Python 3.15 virtual environment (Windows, 64-bit).
+# Pinned so a fresh install reproduces the same runtime.
+fastapi==0.165.0
+uvicorn[standard]==0.54.0
+python-dotenv==1.2.4
+google-genai==1.75.0
+pydantic==2.14.4
