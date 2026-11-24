@@ -1,3 +1,5 @@
+'use client'
+
 import { useEffect, useRef, useState } from 'react'
 import {
   AnimatePresence, motion, useMotionValue, useScroll, useSpring, useTransform,
@@ -10,14 +12,12 @@ import {
 } from '../components/Icons.jsx'
 import HospitalAssistant from '../components/HospitalAssistant.jsx'
 import { EASE, cx, revealUp } from '../components/ui.jsx'
-import Chatbot from '../components/Chatbot.jsx'
 
 const steps = [
   { title: 'Call or visit reception.', text: 'Bring an ID and your hospital card if you have one.' },
   { title: 'A doctor schedules you.', text: 'They choose the right department and time.' },
   { title: 'You get a confirmation.', text: 'By SMS or a call from our team.' },
 ]
-
 
 const container = 'mx-auto w-[min(1200px,100%-32px)]'
 const spring = { type: 'spring', stiffness: 260, damping: 22 }
@@ -30,14 +30,15 @@ function toMinutes(hhmm) {
 
 // true/false while visiting hours are set, null otherwise. Re-checks every minute.
 function useVisitingOpen(startHHMM, endHHMM) {
-  const [now, setNow] = useState(() => new Date())
+  const [now, setNow] = useState(null) // set in the browser only: this page is pre-rendered at build time
   useEffect(() => {
+    setNow(new Date())
     const id = setInterval(() => setNow(new Date()), 60_000)
     return () => clearInterval(id)
   }, [])
   const start = toMinutes(startHHMM)
   const end = toMinutes(endHHMM)
-  if (start == null || end == null) return null
+  if (now == null || start == null || end == null) return null
   const mins = now.getHours() * 60 + now.getMinutes()
   return mins >= start && mins < end
 }
@@ -573,9 +574,7 @@ export default function VisitUs() {
             </motion.div>
           )}
         </AnimatePresence>
-        
       </div>
-      <Chatbot />
     </div>
   )
 }

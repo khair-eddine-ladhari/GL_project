@@ -1,6 +1,6 @@
 // Thin JSON client for the Java API (backend/, port 8080).
-// In development Vite forwards /api to it (see vite.config.js); in production
-// server.js does the same. Requests carry the staff session token.
+// The browser calls /api on this app; src/app/api/[...path]/route.js forwards it.
+// Requests carry the staff session token.
 
 export const SESSION_KEY = 'haven.session'
 

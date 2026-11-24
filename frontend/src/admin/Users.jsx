@@ -1,3 +1,5 @@
+'use client'
+
 import { useCallback, useEffect, useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import { api } from '../services/api.js'
@@ -171,7 +173,7 @@ function ResetPasswordModal({ user, onClose, onDone }) {
 }
 
 export default function Users() {
-  const { account } = useAdminData()
+  const { account, refresh } = useAdminData()
   const toast = useToast()
   const [users, setUsers] = useState([])
   const [query, setQuery] = useState('')
@@ -204,6 +206,7 @@ export default function Users() {
     try {
       await api(`/admin/users/${user.id}/active`, { method: 'PATCH', body: { active: !user.active } })
       await load()
+      refresh()
       toast(`${user.email} ${user.active ? 'deactivated' : 'activated'}`)
     } catch (err) {
       toast(err.message, { tone: 'error' })
@@ -292,6 +295,7 @@ export default function Users() {
           onClose={() => setCreating(false)}
           onCreated={(created) => {
             load()
+            refresh()
             toast(`Account created for ${created.email}`)
           }}
         />

@@ -1,5 +1,7 @@
+'use client'
+
 import { useState } from 'react'
-import { useOutletContext } from 'react-router-dom'
+import { usePageContext } from '../components/PageContext.jsx'
 import { AnimatePresence, motion } from 'motion/react'
 import { useAdminData, statusLabel } from './AdminData.jsx'
 import Modal from '../components/Modal.jsx'
@@ -13,7 +15,7 @@ import {
 
 export default function Doctors() {
   const { doctors, updateDoctor, removeDoctor } = useAdminData()
-  const { openDoctor } = useOutletContext()
+  const { openDoctor } = usePageContext()
   const toast = useToast()
   const [query, setQuery] = useState('')
   // Kept after closing so the dialog text stays during its exit animation.

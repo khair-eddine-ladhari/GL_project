@@ -1,8 +1,10 @@
+'use client'
+
 import { useState } from 'react'
 import Modal from '../components/Modal.jsx'
 import { Alert, Button, Field, cx } from '../components/ui.jsx'
 import { useDoctorData, findPatient } from './DoctorData.jsx'
-import { fromISODate, todayISO, toMinutes } from '../utils/date.js'
+import { fromISODate, isPast, todayISO, toMinutes } from '../utils/date.js'
 
 const empty = { name: '', hhId: '', phone: '', reason: '', date: '', time: '' }
 
@@ -49,10 +51,24 @@ export default function AppointmentModal({ open, onClose, appointment, onSaved }
     if (!form.date) errs.date = 'Pick a date.'
     if (!form.time) errs.time = 'Pick a time.'
     if (!errs.date && !errs.time) {
-      const clash = appointments.find(
-        (a) => a.id !== appointment?.id && a.status !== 'cancelled' && a.date === form.date && a.time === form.time,
-      )
-      if (clash) errs.conflict = `You already have ${clash.patient.name} at ${clash.time} that day.`
+      // An old visit can still have its reason corrected, as long as its time stays the same.
+      const moved = form.date !== appointment?.date || form.time !== appointment?.time
+      if (moved && isPast(form.date, form.time)) {
+        if (form.date < todayISO()) errs.date = 'This date has passed. Choose today or later.'
+        else errs.time = 'This time has passed. Choose a later time.'
+      } else if (moved) {
+        // One patient at a time: visits must not overlap, not only start at different times.
+        const start = toMinutes(form.time)
+        const clash = appointments.find((a) => {
+          if (a.id === appointment?.id || a.date !== form.date) return false
+          if (a.status === 'cancelled' || a.status === 'missed') return false
+          const other = toMinutes(a.time)
+          return start < other + profile.visitLength && other < start + profile.visitLength
+        })
+        if (clash) {
+          errs.conflict = `You already have ${clash.patient.name} at ${clash.time} that day (visits last ${profile.visitLength} minutes).`
+        }
+      }
     }
     const patient = findPatient(patients, { name: form.name, hhId: form.hhId })
     if (!errs.name && !errs.hhId && !patient) {
@@ -118,7 +134,7 @@ export default function AppointmentModal({ open, onClose, appointment, onSaved }
         {field('name', 'Patient name', { wide: true, input: { 'data-autofocus': true, placeholder: 'First and last name', autoComplete: 'off' } })}
         {field('hhId', 'Patient ID', { input: { placeholder: 'HH-000000' } })}
         {field('reason', 'Reason for visit', { wide: true, input: { placeholder: 'e.g. Follow-up visit' } })}
-        {field('date', 'Date', { input: { type: 'date' } })}
+        {field('date', 'Date', { input: { type: 'date', min: isEdit && appointment.date < todayISO() ? appointment.date : todayISO() } })}
         {field('time', 'Time', { input: { type: 'time', step: 300 } })}
 
         {errors.conflict && <Alert error className="sm:col-span-2">{errors.conflict}</Alert>}

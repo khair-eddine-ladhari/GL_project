@@ -3,7 +3,7 @@
 
 /* Design tokens: each one becomes Tailwind classes, e.g. --color-primary → bg-primary, text-primary. */
 @theme {
-  --font-sans: 'Nunito', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --font-sans: var(--font-nunito), system-ui, -apple-system, 'Segoe UI', sans-serif;
 
   --color-canvas: #f3f6f9;
   --color-surface: #ffffff;

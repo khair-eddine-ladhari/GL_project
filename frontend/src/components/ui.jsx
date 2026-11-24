@@ -1,3 +1,5 @@
+'use client'
+
 /* eslint-disable react-refresh/only-export-components */
 import { useEffect, useRef } from 'react'
 import { AnimatePresence, motion } from 'motion/react'

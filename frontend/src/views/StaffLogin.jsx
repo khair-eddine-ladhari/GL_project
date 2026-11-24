@@ -1,5 +1,8 @@
+'use client'
+
 import { useRef, useState } from 'react'
-import { Link, useLocation, useNavigate } from 'react-router-dom'
+import Link from 'next/link'
+import { useRouter } from 'next/navigation'
 import { AnimatePresence, motion } from 'motion/react'
 import { useHospital } from '../services/hospital.js'
 import { login } from '../services/auth.js'
@@ -52,13 +55,12 @@ function RoleCard({ active, onClick, icon: Icon, title, text, delay }) {
   )
 }
 
-export default function StaffLogin() {
+export default function StaffLogin({ from, initialRole }) {
   const hospital = useHospital()
-  const navigate = useNavigate()
-  const location = useLocation()
+  const router = useRouter()
   const panelRef = useRef(null)
   // When redirected here from a protected page, preselect its role and return there after login.
-  const [role, setRole] = useState(location.state?.role === 'admin' ? 'admin' : 'doctor')
+  const [role, setRole] = useState(initialRole === 'admin' ? 'admin' : 'doctor')
   const [form, setForm] = useState({ email: '', password: '', remember: false })
   const [errors, setErrors] = useState({})
   const [formError, setFormError] = useState('')
@@ -99,8 +101,8 @@ export default function StaffLogin() {
     setLoading(true)
     try {
       await login({ role, email: form.email.trim(), password: form.password, remember: form.remember })
-      const from = location.state?.from
-      navigate(from && from.startsWith(roles[role].home) ? from : roles[role].home, { replace: true })
+      const { home } = roles[role]
+      router.replace(from === home || from?.startsWith(`${home}/`) ? from : home)
     } catch (err) {
       setFormError(err.message || 'Sign in failed. Try again.')
       setShaking(true)
@@ -145,7 +147,7 @@ export default function StaffLogin() {
         ))}
 
         <motion.div {...fadeUp(0)}>
-          <Link to="/" className="group inline-flex items-center gap-3 text-xl font-extrabold lg:text-2xl">
+          <Link href="/" className="group inline-flex items-center gap-3 text-xl font-extrabold lg:text-2xl">
             <span className="grid size-11 place-items-center rounded-[10px] bg-white text-primary transition duration-500 ease-spring group-hover:rotate-90 group-hover:scale-105">
               <PlusIcon width={22} height={22} strokeWidth={2.4} />
             </span>
@@ -195,7 +197,7 @@ export default function StaffLogin() {
             onClick={() => setRole('admin')}
             icon={ShieldIcon}
             title="Administrators"
-            text="Manage doctors, staff accounts, patients and hospital settings."
+            text="Manage doctors, staff accounts and hospital settings."
             delay={0.78}
           />
         </div>
@@ -382,13 +384,13 @@ export default function StaffLogin() {
             <InfoIcon className="mt-0.5 shrink-0 text-peach-ink" />
             <p>
               <strong className="text-[#3d2410]">Are you a patient?</strong> You don&apos;t need an account. See{' '}
-              <Link to="/" className={cx(textLinkClass, 'text-peach-ink!')}>visiting information</Link>{' '}
+              <Link href="/" className={cx(textLinkClass, 'text-peach-ink!')}>visiting information</Link>{' '}
               or call {hospital.phone}.
             </p>
           </motion.div>
 
           <motion.div {...fadeUp(0.7)} className="mt-7 justify-self-center">
-            <Link to="/" className={textLinkClass}>Back to homepage</Link>
+            <Link href="/" className={textLinkClass}>Back to homepage</Link>
           </motion.div>
         </form>
       </section>

@@ -1,3 +1,5 @@
+'use client'
+
 import { useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import Modal from '../components/Modal.jsx'

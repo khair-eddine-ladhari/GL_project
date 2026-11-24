@@ -1,5 +1,9 @@
-import { useState } from 'react'
-import { Link, useNavigate, useOutletContext } from 'react-router-dom'
+'use client'
+
+import { useEffect, useState } from 'react'
+import Link from 'next/link'
+import { useRouter } from 'next/navigation'
+import { usePageContext } from '../components/PageContext.jsx'
 import { AnimatePresence, motion } from 'motion/react'
 import { useAdminData, statusLabel } from './AdminData.jsx'
 import { useToast } from '../components/Toast.jsx'
@@ -48,11 +52,16 @@ function whenLabel(iso) {
 }
 
 export default function Overview() {
-  const { doctors, stats, activity, account, updateDoctor } = useAdminData()
-  const { openDoctor } = useOutletContext()
+  const { doctors, stats, activity, account, updateDoctor, refresh } = useAdminData()
+  const { openDoctor } = usePageContext()
   const toast = useToast()
-  const navigate = useNavigate()
+  const router = useRouter()
   const [now] = useState(() => new Date())
+
+  // Doctors change appointments and notes while the admin is elsewhere: update the totals on every visit.
+  useEffect(() => {
+    refresh()
+  }, [refresh])
 
   const onLeave = doctors.filter((d) => d.status === 'leave')
   const inactive = doctors.filter((d) => d.status === 'inactive')
@@ -85,7 +94,7 @@ export default function Overview() {
           <Panel delay={0.3}>
             <div className="flex items-start justify-between gap-3">
               <h2 className="text-xl font-extrabold">Doctors</h2>
-              <Link to="/admin/doctors" className={textLinkClass}>Manage doctors</Link>
+              <Link href="/admin/doctors" className={textLinkClass}>Manage doctors</Link>
             </div>
             <p className="mt-1 text-[0.9rem] text-ink-soft">
               {stats?.activeDoctors ?? 0} active · {stats?.doctorsOnLeave ?? 0} on leave
@@ -168,9 +177,8 @@ export default function Overview() {
           <Panel delay={0.42} className="grid gap-3">
             <h2 className="mb-1.5 text-xl font-extrabold">Quick actions</h2>
             <QuickItem icon={StethoscopeIcon} onClick={() => openDoctor()}>Add a doctor</QuickItem>
-            <QuickItem icon={UserIcon} onClick={() => navigate('/admin/patients')}>Register a patient</QuickItem>
-            <QuickItem icon={CalendarIcon} onClick={() => navigate('/admin/users')}>Manage accounts</QuickItem>
-            <QuickItem icon={GearIcon} onClick={() => navigate('/admin/settings')}>Hospital settings</QuickItem>
+            <QuickItem icon={CalendarIcon} onClick={() => router.push('/admin/users')}>Manage accounts</QuickItem>
+            <QuickItem icon={GearIcon} onClick={() => router.push('/admin/settings')}>Hospital settings</QuickItem>
             <QuickItem icon={MapPinIcon} as="a" href="/" target="_blank" rel="noreferrer">View public Visit us page</QuickItem>
           </Panel>
 

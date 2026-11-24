@@ -1,5 +1,6 @@
+'use client'
+
 import { useEffect, useRef, useState } from 'react'
-import { useLocation } from 'react-router-dom'
 import { AnimatePresence, motion } from 'motion/react'
 import { useDoctorData } from './DoctorData.jsx'
 import { useToast } from '../components/Toast.jsx'
@@ -28,7 +29,6 @@ function timeAgo(ts) {
 export default function Profile() {
   const { profile, setProfile, patchProfile } = useDoctorData()
   const toast = useToast()
-  const { hash } = useLocation()
   const hoursRef = useRef(null)
   const [form, setForm] = useState(profile)
   const [errors, setErrors] = useState({})
@@ -41,7 +41,7 @@ export default function Profile() {
 
   // Coming from "Update my working hours": scroll to and outline that section.
   useEffect(() => {
-    if (hash !== '#hours') return
+    if (window.location.hash !== '#hours') return
     hoursRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
     const on = setTimeout(() => setFlashHours(true), 0)
     const off = setTimeout(() => setFlashHours(false), 1600)
@@ -49,7 +49,7 @@ export default function Profile() {
       clearTimeout(on)
       clearTimeout(off)
     }
-  }, [hash])
+  }, [])
 
   // Warn before closing the tab with unsaved changes.
   useEffect(() => {
