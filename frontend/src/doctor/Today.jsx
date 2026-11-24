@@ -1,5 +1,9 @@
+'use client'
+
 import { useEffect, useMemo, useState } from 'react'
-import { Link, useNavigate, useOutletContext } from 'react-router-dom'
+import Link from 'next/link'
+import { useRouter } from 'next/navigation'
+import { usePageContext } from '../components/PageContext.jsx'
 import { AnimatePresence, motion } from 'motion/react'
 import { useDoctorData, byDateTime } from './DoctorData.jsx'
 import ConsultationModal from './ConsultationModal.jsx'
@@ -28,9 +32,9 @@ const statCard =
 
 export default function Today() {
   const { appointments, profile, updateAppointment, consultationsFor } = useDoctorData()
-  const { openAppointment } = useOutletContext()
+  const { openAppointment } = usePageContext()
   const toast = useToast()
-  const navigate = useNavigate()
+  const router = useRouter()
   const now = useNow()
   const today = todayISO()
   const [selected, setSelected] = useState(today)
@@ -156,7 +160,7 @@ export default function Today() {
                 {selected === today && ' · Today'}
               </p>
             </div>
-            <Link to="/doctor/appointments" className={textLinkClass}>All appointments</Link>
+            <Link href="/doctor/appointments" className={textLinkClass}>All appointments</Link>
           </div>
 
           {/* Week strip: the blue tile glides to the selected day */}
@@ -289,8 +293,8 @@ export default function Today() {
         <Panel delay={0.36} className="grid gap-3">
           <h2 className="mb-1.5 text-xl font-extrabold">Quick actions</h2>
           <QuickItem icon={CalendarIcon} onClick={() => openAppointment()}>Book a patient</QuickItem>
-          <QuickItem icon={RotateIcon} onClick={() => navigate('/doctor/appointments')}>Reschedule a visit</QuickItem>
-          <QuickItem icon={UserIcon} onClick={() => navigate('/doctor/profile#hours')}>Update my working hours</QuickItem>
+          <QuickItem icon={RotateIcon} onClick={() => router.push('/doctor/appointments')}>Reschedule a visit</QuickItem>
+          <QuickItem icon={UserIcon} onClick={() => router.push('/doctor/profile#hours')}>Update my working hours</QuickItem>
         </Panel>
       </div>
 

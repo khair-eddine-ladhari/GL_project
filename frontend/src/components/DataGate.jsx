@@ -1,3 +1,5 @@
+'use client'
+
 // Shown by the dashboards while their data loads from the server, or if loading fails.
 export default function DataGate({ error, onRetry }) {
   if (error) {

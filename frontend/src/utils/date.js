@@ -28,6 +28,13 @@ export function todayISO() {
   return toISODate(new Date())
 }
 
+// True when the minute has already gone by. Both strings sort in time order.
+export function isPast(date, time) {
+  const now = new Date()
+  const current = `${toISODate(now)}T${pad(now.getHours())}:${pad(now.getMinutes())}`
+  return `${date}T${time}` < current
+}
+
 export function toMinutes(hhmm) {
   const [h, m] = hhmm.split(':').map(Number)
   return h * 60 + m

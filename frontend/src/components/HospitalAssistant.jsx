@@ -1,3 +1,5 @@
+'use client'
+
 import { useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import { api } from '../services/api.js'

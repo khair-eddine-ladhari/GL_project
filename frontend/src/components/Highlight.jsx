@@ -1,3 +1,5 @@
+'use client'
+
 // Wraps the part of `text` that matches `query` in <mark>.
 export default function Highlight({ text, query }) {
   if (!query) return text

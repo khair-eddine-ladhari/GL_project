@@ -1,5 +1,7 @@
+'use client'
+
 import { useRef, useState } from 'react'
-import { Link } from 'react-router-dom'
+import Link from 'next/link'
 import { motion, useMotionValueEvent, useScroll, useSpring } from 'motion/react'
 import { PlusIcon } from './Icons.jsx'
 import { useHospital } from '../services/hospital.js'
@@ -38,7 +40,7 @@ export default function Header() {
           scrolled ? 'h-16.5' : 'h-20.5',
         )}
       >
-        <Link to="/" className="group inline-flex items-center gap-3 text-xl font-extrabold sm:text-2xl" aria-label={`${hospital.name} home`}>
+        <Link href="/" className="group inline-flex items-center gap-3 text-xl font-extrabold sm:text-2xl" aria-label={`${hospital.name} home`}>
           <motion.span
             initial={{ scale: 0, rotate: -180 }}
             animate={{ scale: 1, rotate: 0 }}
@@ -51,7 +53,7 @@ export default function Header() {
             {hospital.name}
           </motion.span>
         </Link>
-        <Link to="/login" className={buttonClass('outline')}>
+        <Link href="/login" className={buttonClass('outline')}>
           Staff login
         </Link>
       </div>

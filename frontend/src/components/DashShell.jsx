@@ -1,5 +1,8 @@
+'use client'
+
 import { useState } from 'react'
-import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom'
+import Link from 'next/link'
+import { usePathname, useRouter } from 'next/navigation'
 import { AnimatePresence, motion } from 'motion/react'
 import { logout } from '../services/auth.js'
 import { useHospital } from '../services/hospital.js'
@@ -12,8 +15,8 @@ const linkBase =
 // Sidebar layout shared by the doctor and admin dashboards.
 // nav: [{ to, label, icon, end? }]  card: optional node under the brand (e.g. the doctor's card).
 export default function DashShell({ nav, home, subtitle, card, label, children }) {
-  const navigate = useNavigate()
-  const { pathname } = useLocation()
+  const router = useRouter()
+  const pathname = usePathname()
   const { name } = useHospital()
   const [menuOpen, setMenuOpen] = useState(false)
   const closeMenu = () => setMenuOpen(false)
@@ -26,7 +29,7 @@ export default function DashShell({ nav, home, subtitle, card, label, children }
         className="sticky top-0 z-40 flex h-16 flex-col bg-primary px-4 py-3 text-white lg:h-screen lg:px-4.5 lg:pt-7 lg:pb-6"
       >
         <div className="flex items-center justify-between">
-          <Link to={home} onClick={closeMenu} className="group inline-flex items-center gap-2.5 pl-2 text-xl font-extrabold leading-tight">
+          <Link href={home} onClick={closeMenu} className="group inline-flex items-center gap-2.5 pl-2 text-xl font-extrabold leading-tight">
             <span className="grid size-9 place-items-center rounded-[10px] bg-white text-primary transition duration-500 ease-spring group-hover:rotate-90 lg:size-10">
               <PlusIcon width={22} height={22} strokeWidth={2.4} />
             </span>
@@ -60,45 +63,42 @@ export default function DashShell({ nav, home, subtitle, card, label, children }
           {card && <div onClick={closeMenu}>{card}</div>}
 
           <nav className="mt-7 grid gap-1">
-            {nav.map(({ to, label: text, icon: Icon, end }, i) => (
-              <motion.div
-                key={to}
-                initial={{ opacity: 0, x: -16 }}
-                animate={{ opacity: 1, x: 0 }}
-                transition={{ delay: 0.1 + i * 0.06 }}
-              >
-                <NavLink
-                  to={to}
-                  end={end}
-                  onClick={closeMenu}
-                  className={({ isActive }) =>
-                    cx(linkBase, isActive ? 'text-primary' : 'text-white hover:bg-white/8')
-                  }
+            {nav.map(({ to, label: text, icon: Icon, end }, i) => {
+              const isActive = pathname === to || (!end && pathname.startsWith(`${to}/`))
+              return (
+                <motion.div
+                  key={to}
+                  initial={{ opacity: 0, x: -16 }}
+                  animate={{ opacity: 1, x: 0 }}
+                  transition={{ delay: 0.1 + i * 0.06 }}
                 >
-                  {({ isActive }) => (
-                    <>
-                      {isActive && (
-                        // Shared layoutId: the white pill glides to the active link.
-                        <motion.span
-                          layoutId={`${home}-nav-pill`}
-                          transition={{ type: 'spring', stiffness: 420, damping: 32 }}
-                          className="absolute inset-0 rounded-xl bg-white shadow-[0_8px_18px_-10px_rgb(0_0_0/0.45)]"
-                        />
-                      )}
-                      <Icon className="relative transition-transform duration-300 ease-spring group-hover:scale-115" />
-                      <span className="relative">{text}</span>
-                    </>
-                  )}
-                </NavLink>
-              </motion.div>
-            ))}
+                  <Link
+                    href={to}
+                    onClick={closeMenu}
+                    aria-current={isActive ? 'page' : undefined}
+                    className={cx(linkBase, isActive ? 'text-primary' : 'text-white hover:bg-white/8')}
+                  >
+                    {isActive && (
+                      // Shared layoutId: the white pill glides to the active link.
+                      <motion.span
+                        layoutId={`${home}-nav-pill`}
+                        transition={{ type: 'spring', stiffness: 420, damping: 32 }}
+                        className="absolute inset-0 rounded-xl bg-white shadow-[0_8px_18px_-10px_rgb(0_0_0/0.45)]"
+                      />
+                    )}
+                    <Icon className="relative transition-transform duration-300 ease-spring group-hover:scale-115" />
+                    <span className="relative">{text}</span>
+                  </Link>
+                </motion.div>
+              )
+            })}
           </nav>
 
           <button
             type="button"
             onClick={async () => {
               await logout()
-              navigate('/login', { replace: true })
+              router.replace('/login')
             }}
             className={cx(linkBase, 'mt-auto text-white hover:bg-white/8')}
           >

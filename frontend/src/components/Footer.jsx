@@ -1,4 +1,6 @@
-import { Link } from 'react-router-dom'
+'use client'
+
+import Link from 'next/link'
 import { motion } from 'motion/react'
 import { useHospital } from '../services/hospital.js'
 import { revealUp } from './ui.jsx'
@@ -17,8 +19,8 @@ export default function Footer() {
       >
         <span className="text-xl font-extrabold">{hospital.name}</span>
         <nav className="flex gap-6" aria-label="Footer">
-          <Link to="/" className={linkClass}>Homepage</Link>
-          <Link to="/login" className={linkClass}>Staff login</Link>
+          <Link href="/" className={linkClass}>Homepage</Link>
+          <Link href="/login" className={linkClass}>Staff login</Link>
         </nav>
       </motion.div>
     </footer>

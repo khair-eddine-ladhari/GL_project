@@ -1,200 +1,71 @@
 # Haven Hospital — frontend
 
-React single-page application for the Haven Hospital Management System: a public information page, a
-staff login, an administrator dashboard and a doctor workspace. Every screen reads and writes real
-data through the Java API — there is no mock authentication, demo data or dead button.
+Next.js (App Router) app for the hospital: a public "Visit us" homepage, a staff login, and dashboards for doctors and administrators.
 
-## Requirements
+## Run it
 
-| Tool | Version |
-| --- | --- |
-| Node.js | **20.19+ or 22.12+** (Vite 8 requirement; LTS 22 recommended). Verified on Node 26.13.1 |
-| npm | 9 or newer (verified with npm 11) |
+Development (hot reload, http://localhost:3000):
 
-The backend must be running for any sign-in or data screen (see [`../backend/README.md`](../backend/README.md)).
-
-## Install
-
-```bat
+```bash
 cd frontend
-npm ci
-```
-
-`npm ci` installs exactly `package-lock.json`; use `npm install` only when changing dependencies.
-
-## Run
-
-```bat
+npm install
 npm run dev
 ```
 
-- URL: <http://localhost:5173>
-- Vite proxies `/api/*` to `http://localhost:8080` (see `vite.config.js`), so the browser only talks to
-  one origin and no CORS configuration is needed in development.
+Production:
 
-Do not delete the API proxy: the app calls relative `/api` paths.
-
-## Production build
-
-```bat
+```bash
 npm run build
 npm start
 ```
 
-- `npm run build` writes `dist/`.
-- `npm start` runs `server.js`: serves `dist/`, answers client routes (`/doctor`, `/admin`, …) with
-  `index.html`, returns 404 for missing files with an extension, and proxies `/api` to the Java API.
-- URL: <http://localhost:3000>
+Use `-- -p 4000` to change the port. Set `API_URL` (environment variable or `.env.local`) to point at another backend (default `http://localhost:8080`). The build downloads the Nunito font, so it needs internet access.
 
-| Variable | Used by | Default | Meaning |
-| --- | --- | --- | --- |
-| `PORT` | `server.js` | `3000` | Static server port |
-| `API_URL` | `server.js` | `http://localhost:8080` | Java API origin behind `/api` |
+Other scripts: `npm run lint`.
 
-Example:
+## Pages
 
-```bat
-set PORT=4000
-set API_URL=http://127.0.0.1:8080
-npm start
-```
-
-There is no `.env` file for the frontend: Vite only needs the proxy, and `server.js` reads real
-environment variables. The React bundle contains no secrets.
-
-## Scripts
-
-| Command | What it does |
-| --- | --- |
-| `npm run dev` | Vite development server with hot reload |
-| `npm run build` | Production build into `dist/` |
-| `npm start` | Serves the build and proxies `/api` (requires `npm run build` first) |
-| `npm run lint` | `oxlint` over `src/` |
-| `npm run preview` | Serves `dist/` with Vite's preview server (same `/api` proxy) |
-
-## Dependencies
-
-| Package | Why it is here |
-| --- | --- |
-| `react`, `react-dom` | UI runtime |
-| `react-router-dom` | Client routing, route groups, redirects |
-| `motion` | Page/element transitions, respecting `prefers-reduced-motion` |
-| `tailwindcss`, `@tailwindcss/vite` | Styling and design tokens |
-| `tw-animate-css` | Small animation utilities imported by `src/index.css` |
-| `vite`, `@vitejs/plugin-react` | Build tool and React plugin |
-| `oxlint` | Linting (`npm run lint`) |
-| `@types/react`, `@types/react-dom` | Editor type hints (no TypeScript source) |
-
-## API configuration
-
-All requests go through `src/services/api.js`:
-
-- relative base path `/api`;
-- `Authorization: Bearer <token>` when a session exists;
-- JSON parsing and user-safe error messages;
-- on `401`: clears the stored session and emits `haven:unauthorized`, which returns the app to
-  `/login`.
-
-Sessions are stored in `localStorage` when "Keep me signed in" is checked, otherwise in
-`sessionStorage`, under the key `haven.session`. Expiry is checked on read.
-
-To point the app at another API origin without a proxy, change the proxy target in `vite.config.js`
-and `API_URL` for `server.js` — the source code itself stays origin-relative.
-
-## Structure
-
-```text
-frontend/
-├── index.html
-├── server.js               production static server + /api proxy
-├── vite.config.js          React + Tailwind plugins, /api proxy
-├── .oxlintrc.json
-├── package.json / package-lock.json
-├── public/favicon.svg
-└── src/
-    ├── main.jsx            React root
-    ├── App.jsx             routes, providers, unauthorized handling
-    ├── index.css           Tailwind theme tokens and base styles
-    ├── pages/
-    │   ├── VisitUs.jsx     public hospital page + assistant
-    │   └── StaffLogin.jsx  role selector, email/password sign-in
-    ├── admin/
-    │   ├── AdminLayout.jsx sidebar and shell
-    │   ├── AdminData.jsx   API data provider (doctors, stats, activity, own account)
-    │   ├── Overview.jsx    totals, doctors snapshot, activity
-    │   ├── Doctors.jsx     list, filters, create/edit/status/deactivate
-    │   ├── DoctorModal.jsx doctor form
-    │   ├── Patients.jsx    register, edit, assign doctor
-    │   ├── Users.jsx       staff accounts, activation, password reset
-    │   └── Settings.jsx    hospital details + own account
-    ├── doctor/
-    │   ├── DoctorLayout.jsx
-    │   ├── DoctorData.jsx  profile, patients, appointments, consultations, actions
-    │   ├── Today.jsx       day view, next patient, mark as seen, notes
-    │   ├── Appointments.jsx
-    │   ├── AppointmentModal.jsx
-    │   ├── ConsultationModal.jsx
-    │   └── Profile.jsx
-    ├── components/         UI kit (Button, Field, Badge, Panel, Modal, Toast, DataGate),
-    │                       DashShell, RequireRole, ChangePassword, HospitalAssistant, Icons
-    ├── services/           api.js, auth.js, hospital.js
-    ├── hooks/              ripple.js, useCountUp.js
-    ├── config/hospital.js  fallback text and department list
-    └── utils/date.js       date/time helpers
-```
-
-## Pages and access
-
-| Route | Access | Content |
+| Path | Who | What |
 | --- | --- | --- |
-| `/` | public | Hospital details from the API, map card, emergency number, hours, departments, assistant |
-| `/login` | public | Staff sign-in with a role selector |
-| `/admin` | `ADMIN` | Totals, doctors, activity, quick actions |
-| `/admin/doctors` | `ADMIN` | Search/filter, add, edit, leave, deactivate/reactivate |
-| `/admin/patients` | `ADMIN` | Register, edit, assign |
-| `/admin/users` | `ADMIN` | Create accounts, activate/deactivate, reset passwords |
-| `/admin/settings` | `ADMIN` | Hospital details, visiting hours, own name/email, password |
-| `/doctor` | `DOCTOR` | Today, next patient, week strip, notes |
-| `/doctor/appointments` | `DOCTOR` | Search, book, reschedule, cancel, status, notes |
-| `/doctor/profile` | `DOCTOR` | Contact, office, working days/hours, visit length, password |
+| `/` | Public | Visit us: map, emergency number, visiting hours, reception, departments |
+| `/login` | Staff | Doctor / administrator sign-in |
+| `/doctor` | Doctor | Today: schedule, next patient, mark visits as seen, consultation notes |
+| `/doctor/appointments` | Doctor | Search, book, edit and cancel appointments |
+| `/doctor/profile` | Doctor | Personal details, working days and hours, password |
+| `/admin` | Admin | Overview: staff numbers, doctors on leave |
+| `/admin/doctors` | Admin | Add, edit, deactivate doctors; toggle Active / On leave |
+| `/admin/users` | Admin | Create accounts, activate/deactivate, reset passwords |
+| `/admin/settings` | Admin | Hospital details shown on the public page, visiting hours, account |
 
-`components/RequireRole.jsx` redirects when there is no session or the role does not match. This is a
-navigation convenience: every protected route is enforced again by the API.
+## Stack
 
-## UI system
+- Next.js 16 (App Router), React 19
+- Tailwind CSS v4 (design tokens in `src/app/globals.css`)
+- Motion (`motion/react`) and `tw-animate-css` for animations
 
-- Tailwind CSS 4 tokens live in `src/index.css` (primary blue, peach accent, soft shadows, rounded
-  cards).
-- `components/ui.jsx`: `Button`, `Field`, `Badge`, `Panel`, `PillButton`, `IconButton`, `EmptyState`,
-  helpers.
-- `components/Modal.jsx`: focus trap, Escape to close, backdrop click, body scroll lock.
-- `components/Toast.jsx`: success/error toasts, optional undo.
-- `components/DataGate.jsx`: loading skeleton and error state with retry.
-- `SearchBox`: `/` focuses search; tables collapse into cards on small screens.
+## Project layout
 
-## Checks
-
-```bat
-npm run lint
-npm run build
+```
+src/
+  app/          Next.js routes, layouts and the /api proxy
+  views/        public homepage and staff login screens
+  doctor/       doctor dashboard pages and their data store
+  admin/        admin dashboard pages and their data store
+  components/   shared UI (ui.jsx building blocks, Modal, Toast, DashShell sidebar…)
+  services/     api.js (API client), auth.js (login/session), hospital.js (hospital details)
+  config/       default hospital details and department list
 ```
 
-Expected: 0 lint errors (`oxlint` currently prints 4 informational `react(set-state-in-effect)` hints
-for fetch-on-mount effects) and a successful build. Both were run for this version.
+## Backend and database
 
-Browser flows were verified against the real API in Sprint 10: administrator and doctor sign-in,
-Overview, Doctors, Patients, Accounts and Settings, the doctor Today, Appointments and Profile
-screens, the public page, the assistant's offline state, the appointment dialog, logout and the 401
-redirect. The frontend was also rebuilt, linted and exercised through `tests/api_test.py`. A
-cross-browser and small-screen visual review was not repeated.
+```
+browser → Next.js (/api/*) → Java API (port 8080) → MySQL (hospital_db)
+```
 
-## Troubleshooting
+The Java API is the `backend/` folder of the GL_project repository. Configure `backend/.env` (copy `.env.example`: `DB_USER`, `DB_PASSWORD`, `ADMIN_EMAIL`, `ADMIN_PASSWORD`) and start it with `run.bat`. It creates and upgrades the tables on start. Then start this app; `src/app/api/[...path]/route.js` forwards every `/api` request to it.
 
-| Symptom | Fix |
-| --- | --- |
-| `EBADENGINE` / Vite version error | Upgrade Node to 20.19+ or 22.12+. |
-| `Cannot reach the server` | Start the Java API on port 8080. |
-| Login succeeds but every screen is empty | The backend database is unavailable; check `/api/health`. |
-| `EADDRINUSE` on 5173 | Another dev server is running: stop it or `npm run dev -- --port 5174`. |
-| `npm start` says "No build found" | Run `npm run build` first. |
-| Styles look broken after an update | Restart Vite; delete `node_modules/.vite` if it persists. |
+All data comes from the API through `src/services/api.js`, which sends the staff session token. The API checks the token and role on every request; `RequireRole` only redirects the browser. If a token is rejected, the app returns to `/login`.
+
+The homepage assistant calls `/api/assistant/chat`; the Java API forwards it to the optional Python service (`backend_ai`, port 8000).
+
+Check the connection at http://localhost:3000/api/health — `database` should be `ok`.

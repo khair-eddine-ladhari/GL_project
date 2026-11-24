@@ -8,8 +8,9 @@ pnpm-debug.log*
 lerna-debug.log*
 
 node_modules
-dist
-dist-ssr
+.next
+.env
+next-env.d.ts
 *.local
 
 # Editor directories and files

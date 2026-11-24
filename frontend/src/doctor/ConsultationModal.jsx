@@ -1,3 +1,5 @@
+'use client'
+
 import { useState } from 'react'
 import Modal from '../components/Modal.jsx'
 import { Alert, Button, Field } from '../components/ui.jsx'
