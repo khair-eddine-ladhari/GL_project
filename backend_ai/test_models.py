@@ -1,24 +1,24 @@
-import os
-from dotenv import load_dotenv
-from google import genai
+"""Make one synthetic live request to verify Gemini API availability."""
 
-load_dotenv()
+from main import API_KEY, MODEL, create_gemini_client, generate_content_with_retries
 
-client = genai.Client(
-    api_key=os.getenv("GEMINI_API_KEY"),
-    http_options={"timeout": 15000}
-)
+if not API_KEY:
+    raise SystemExit("GEMINI_API_KEY is required for this smoke test.")
 
-MODEL = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
-
-print("Calling Gemini...", flush=True)
+client = create_gemini_client()
+print(f"Calling Gemini model {MODEL}...", flush=True)
 
 try:
-    response = client.models.generate_content(
-        model=MODEL,
-        contents="Say hello in one sentence."
+    response = generate_content_with_retries(client, "Say hello in one sentence.")
+    if not response.text or not response.text.strip():
+        raise RuntimeError("Gemini returned an empty answer.")
+    print("SUCCESS:", response.text.strip())
+except Exception as error:
+    print(
+        "Gemini call failed "
+        f"(status={getattr(error, 'code', None)}, "
+        f"type={getattr(error, 'error_type', type(error).__name__)})."
     )
-    print("SUCCESS:", response.text)
-
-except Exception as e:
-    print(f"ERROR: {type(e).__name__}: {e}")
+    raise SystemExit(1) from None
+finally:
+    client.close()

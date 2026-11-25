@@ -404,7 +404,7 @@ Configuration is read from real environment variables first, then from a `.env` 
 | `ADMIN_EMAIL` | `admin@haven.local` | First administrator email |
 | `ADMIN_PASSWORD` | *(random, printed once)* | First administrator password |
 | `AI_SERVICE_URL` | `http://127.0.0.1:8000/api/chat` | Python assistant endpoint |
-| `AI_TIMEOUT_SECONDS` | `25` | AI request timeout |
+| `AI_TIMEOUT_SECONDS` | `100` | AI request timeout; exceeds the Python service's default maximum request budget (~94 seconds) |
 | `AUTO_MIGRATE` | `true` | Apply the add-only schema migration on start |
 
 ### `backend_ai/.env`
@@ -412,8 +412,8 @@ Configuration is read from real environment variables first, then from a `.env` 
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `GEMINI_API_KEY` | *(required for answers)* | Google AI Studio key |
-| `GEMINI_MODEL` | `gemini-2.5-flash` | Model name |
-| `GEMINI_TIMEOUT_MS` | `20000` | Gemini call timeout |
+| `GEMINI_MODEL` | `models/gemini-3.8-flash` | Model name |
+| `GEMINI_TIMEOUT_MS` | `30000` | Per-attempt timeout; up to 3 attempts with bounded backoff (~94 seconds maximum) |
 | `AI_CORS_ORIGINS` | `http://localhost:5173,...` | Origins allowed to call the service directly |
 | `PINECONE_API_KEY` | *(optional)* | Only for the experimental RAG scripts |
 | `PINECONE_INDEX_NAME` | `hospital-embeddings` | Only for the experimental RAG scripts |
@@ -621,20 +621,28 @@ against the same database. It covers:
 ### Java unit and bootstrap checks
 
 ```bat
-javac -encoding UTF-8 -d .tmp\test-classes -cp "backend\out;backend\lib/*" tests\java\PasswordHasherTest.java tests\java\PasswordInputTest.java tests\java\AdministratorBootstrapTest.java
+javac -encoding UTF-8 -d .tmp\test-classes -cp "backend\out;backend\lib/*" tests\java\PasswordHasherTest.java tests\java\PasswordInputTest.java tests\java\AuthServiceTest.java tests\java\AdministratorBootstrapTest.java tests\java\HttpBodyTest.java
 java -cp ".tmp\test-classes;backend\out;backend\lib/*" PasswordHasherTest
 java -cp ".tmp\test-classes;backend\out;backend\lib/*" PasswordInputTest
+java -cp ".tmp\test-classes;backend\out;backend\lib/*" AuthServiceTest
 java -cp ".tmp\test-classes;backend\out;backend\lib/*" AdministratorBootstrapTest
+java -cp ".tmp\test-classes;backend\out;backend\lib/*" HttpBodyTest
 ```
 
 - `PasswordHasherTest` covers hash format, correct/incorrect passwords, per-password salt, malformed
-  and legacy hashes, the strength rule and SHA-256 token hashing.
+  and legacy hashes, leading/trailing password characters, the strength rule and SHA-256 token hashing.
 - `PasswordInputTest` proves leading/trailing whitespace is preserved and empty, non-string and
   over-long passwords are rejected.
+- `AuthServiceTest` exercises administrator and doctor login, doctor-profile association, invalid
+  credentials, inactive and wrong-role accounts, case/whitespace normalization for email, and
+  significant password whitespace against a uniquely named disposable database
+  (`AUTH_TEST_MYSQL_HOST_PORT`, default `127.0.0.1:3307`).
 - `AdministratorBootstrapTest` uses disposable `haven_test_boot_*` databases on a development MySQL
   instance (`TEST_MYSQL_HOST_PORT`, default `127.0.0.1:3307`) and covers: empty database, existing
   working administrator, inactive administrator, a DOCTOR holding `ADMIN_EMAIL`, a legacy placeholder
   hash, multiple administrators and two concurrent starts.
+- `HttpBodyTest` verifies that separate requests handled by one `HttpServer` context each parse their
+  own JSON body.
 
 ### Frontend checks
 

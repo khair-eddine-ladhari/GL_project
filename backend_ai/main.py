@@ -6,21 +6,41 @@ medical advice. The Java backend proxies browser questions here, so the API key
 never leaves the server.
 """
 
+import logging
 import os
+import random
+import time
+from collections.abc import AsyncGenerator
+from contextlib import asynccontextmanager
+from functools import lru_cache
 
 from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel, Field
 from google import genai
-from pinecone import Pinecone, DenseVectorQuery
-from sentence_transformers import SentenceTransformer
-from fastapi.middleware.cors import CORSMiddleware
+from google.genai import types
+from pydantic import BaseModel, Field
+
 load_dotenv()
 
-MODEL = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
+MODEL = os.getenv("GEMINI_MODEL", "models/gemini-3.8-flash")
 API_KEY = os.getenv("GEMINI_API_KEY")
-TIMEOUT_MS = int(os.getenv("GEMINI_TIMEOUT_MS", "20000"))
+TIMEOUT_MS = int(os.getenv("GEMINI_TIMEOUT_MS", "30000"))
+if not 1 <= TIMEOUT_MS <= 30_000:
+    raise ValueError("GEMINI_TIMEOUT_MS must be between 1 and 30000.")
+
+MAX_ATTEMPTS = 3
+RETRYABLE_STATUS_CODES = frozenset({429, 500, 502, 503, 504})
+RETRY_BASE_SECONDS = 1.0
+RETRY_MAX_SECONDS = 2.0
+RETRY_JITTER_SECONDS = 0.25
+MAX_RETRY_DELAY_SECONDS = sum(
+    min(RETRY_BASE_SECONDS * 2**attempt, RETRY_MAX_SECONDS) + RETRY_JITTER_SECONDS
+    for attempt in range(MAX_ATTEMPTS - 1)
+)
+MAX_REQUEST_BUDGET_SECONDS = TIMEOUT_MS / 1000 * MAX_ATTEMPTS + MAX_RETRY_DELAY_SECONDS
+logger = logging.getLogger(__name__)
+
 ALLOWED_ORIGINS = [
     origin.strip()
     for origin in os.getenv(
@@ -46,7 +66,44 @@ Rules:
 - Answer in at most four short sentences, in the language of the question.
 """.strip()
 
-app = FastAPI(title="Haven Hospital AI", version="1.0.0")
+
+def create_gemini_client() -> genai.Client:
+    if not API_KEY:
+        raise RuntimeError("GEMINI_API_KEY is not configured.")
+    return genai.Client(
+        api_key=API_KEY,
+        http_options=types.HttpOptions(
+            timeout=TIMEOUT_MS,
+            retry_options=types.HttpRetryOptions(attempts=1),
+        ),
+    )
+
+
+@asynccontextmanager
+async def lifespan(application: FastAPI) -> AsyncGenerator[None, None]:
+    client = create_gemini_client() if API_KEY else None
+    application.state.gemini_client = client
+    if client:
+        logger.info(
+            "Gemini client initialized model=%s timeout_ms=%d max_attempts=%d "
+            "max_request_seconds=%.1f",
+            MODEL,
+            TIMEOUT_MS,
+            MAX_ATTEMPTS,
+            MAX_REQUEST_BUDGET_SECONDS,
+        )
+    else:
+        logger.warning("Gemini client is not configured.")
+
+    try:
+        yield
+    finally:
+        if client:
+            client.close()
+            application.state.gemini_client = None
+
+
+app = FastAPI(title="Haven Hospital AI", version="1.0.0", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,
@@ -55,17 +112,15 @@ app.add_middleware(
     allow_headers=["Content-Type"],
 )
 
-_client = None
-
-
-# Embedding model
-model = SentenceTransformer("all-MiniLM-L6-v2")
-
-# Pinecone
-pc = Pinecone(api_key=os.getenv("PINECONE_API_KEY"))
-index = pc.Index(os.getenv("PINECONE_INDEX_NAME", "hospital-embeddings"))
-
 NAMESPACE = "hospital-demo"
+
+
+class GeminiRequestFailure(Exception):
+    def __init__(self, status: int | None, error_type: str, attempts: int):
+        self.code = status
+        self.error_type = error_type
+        self.attempts = attempts
+        super().__init__("Gemini request failed.")
 
 
 class ChatRequest(BaseModel):
@@ -76,50 +131,81 @@ class ChatResponse(BaseModel):
     response: str
 
 
-def get_client():
+def get_client() -> genai.Client:
     if not API_KEY:
         raise HTTPException(
             status_code=503,
             detail="The AI service is not configured. Set GEMINI_API_KEY.",
         )
-    global _client
-    if _client is None:
-        _client = genai.Client(
-            api_key=API_KEY,
-            http_options={"timeout": TIMEOUT_MS},
+    client = getattr(app.state, "gemini_client", None)
+    if client is None:
+        raise HTTPException(
+            status_code=503,
+            detail="The AI service is starting. Please try again shortly.",
         )
-    return _client
+    return client
 
+
+def generate_content_with_retries(client: genai.Client, message: str):
+    for attempt in range(1, MAX_ATTEMPTS + 1):
+        try:
+            return client.models.generate_content(
+                model=MODEL,
+                contents=message,
+                config={"system_instruction": SYSTEM_INSTRUCTION},
+            )
+        except Exception as error:
+            status = getattr(error, "code", None)
+            if status not in RETRYABLE_STATUS_CODES or attempt == MAX_ATTEMPTS:
+                raise GeminiRequestFailure(
+                    status,
+                    type(error).__name__,
+                    attempt,
+                ) from None
+
+            delay = min(
+                RETRY_BASE_SECONDS * 2 ** (attempt - 1),
+                RETRY_MAX_SECONDS,
+            ) + random.uniform(0, RETRY_JITTER_SECONDS)
+            logger.warning(
+                "Gemini request will retry model=%s status=%s error_type=%s "
+                "attempt=%d/%d delay_seconds=%.2f",
+                MODEL,
+                status,
+                type(error).__name__,
+                attempt,
+                MAX_ATTEMPTS,
+                delay,
+            )
+            time.sleep(delay)
+
+
+@lru_cache(maxsize=1)
+def _get_rag_resources():
+    from pinecone import DenseVectorQuery, Pinecone
+    from sentence_transformers import SentenceTransformer
+
+    embedding_model = SentenceTransformer("all-MiniLM-L6-v2")
+    pinecone = Pinecone(api_key=os.getenv("PINECONE_API_KEY"))
+    vector_index = pinecone.Index(os.getenv("PINECONE_INDEX_NAME", "hospital-embeddings"))
+    return embedding_model, vector_index, DenseVectorQuery
 
 
 def search_knowledge(question: str, top_k: int = 3):
-    # Generate question embedding
-    embedding = model.encode(
-        question,
-        normalize_embeddings=True
-    ).tolist()
-
-    # Search Pinecone
+    embedding_model, index, dense_vector_query = _get_rag_resources()
+    embedding = embedding_model.encode(question, normalize_embeddings=True).tolist()
     response = index.documents.search(
         namespace=NAMESPACE,
         top_k=top_k,
         score_by=[
-            DenseVectorQuery(
+            dense_vector_query(
                 field="embedding",
-                values=embedding
+                values=embedding,
             )
         ],
-        include_fields=["text"]
+        include_fields=["text"],
     )
-
-    # Extract retrieved information
-    results = []
-
-    for match in response.matches:
-        if match.score >= 0.35:
-            results.append(match.text)
-
-    return results
+    return [match.text for match in response.matches if match.score >= 0.35]
 
 
 @app.get("/api/health")
@@ -133,25 +219,40 @@ def chat(request: ChatRequest):
     if not message:
         raise HTTPException(status_code=400, detail="Ask a question.")
 
+    started_at = time.monotonic()
     try:
-        response = get_client().models.generate_content(
-            model=MODEL,
-            contents=message,
-            config={"system_instruction": SYSTEM_INSTRUCTION},
-        )
+        response = generate_content_with_retries(get_client(), message)
     except HTTPException:
         raise
-    except Exception as error:  # Network, quota, invalid model or blocked content
-        print(f"Gemini error: {type(error).__name__}: {error}", flush=True)
+    except Exception as error:
+        logger.error(
+            "Gemini request failed model=%s status=%s error_type=%s attempts=%d "
+            "elapsed_ms=%d",
+            MODEL,
+            getattr(error, "code", None),
+            getattr(error, "error_type", type(error).__name__),
+            getattr(error, "attempts", 1),
+            round((time.monotonic() - started_at) * 1000),
+        )
         raise HTTPException(
             status_code=502,
-            detail="The assistant is temporarily unavailable. Try again later.",
-        )
+            detail="The assistant is temporarily unavailable. Please try again shortly.",
+        ) from None
 
     text = getattr(response, "text", None)
     if not text or not text.strip():
+        logger.warning(
+            "Gemini returned an empty answer model=%s elapsed_ms=%d",
+            MODEL,
+            round((time.monotonic() - started_at) * 1000),
+        )
         raise HTTPException(
             status_code=502,
             detail="The assistant could not answer that question.",
         )
+    logger.info(
+        "Gemini request succeeded model=%s elapsed_ms=%d",
+        MODEL,
+        round((time.monotonic() - started_at) * 1000),
+    )
     return ChatResponse(response=text.strip())

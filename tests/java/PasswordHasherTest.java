@@ -21,6 +21,12 @@ public final class PasswordHasherTest {
         check(hash.split("\\$").length == 4, "hash has four sections");
         check(PasswordHasher.verify("Doctor12345", hash), "correct password verifies");
         check(!PasswordHasher.verify("Doctor12346", hash), "wrong password is rejected");
+        String spacedPassword = "  Doctor12345  ";
+        String spacedHash = PasswordHasher.hash(spacedPassword);
+        check(PasswordHasher.verify(spacedPassword, spacedHash),
+            "leading and trailing password characters verify exactly");
+        check(!PasswordHasher.verify(spacedPassword.strip(), spacedHash),
+            "leading and trailing password characters are not silently trimmed");
         check(!PasswordHasher.verify(null, hash), "null password is rejected");
         check(!PasswordHasher.verify("Doctor12345", null), "null hash is rejected");
         check(!PasswordHasher.verify("Doctor12345", "test_hash_abc"), "legacy placeholder is rejected");

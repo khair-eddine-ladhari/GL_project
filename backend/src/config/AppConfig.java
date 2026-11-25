@@ -119,7 +119,7 @@ public final class AppConfig {
     }
 
     public static int aiTimeoutSeconds() {
-        return Math.max(1, getInt("AI_TIMEOUT_SECONDS", 25));
+        return Math.max(1, getInt("AI_TIMEOUT_SECONDS", 100));
     }
 
     public static String initialAdminEmail() {

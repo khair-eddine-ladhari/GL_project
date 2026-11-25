@@ -45,7 +45,7 @@ Edit `.env` and add your key:
 
 ```ini
 GEMINI_API_KEY=your-key-from-ai-studio
-GEMINI_MODEL=gemini-2.5-flash
+GEMINI_MODEL=models/gemini-3.8-flash
 ```
 
 Never commit `.env`; it is ignored by Git (see `.gitignore`). Never put a key in `main.py` or in the
@@ -77,7 +77,7 @@ curl http://127.0.0.1:8000/api/health
 ```
 
 ```json
-{ "status": "ok", "configured": true, "model": "gemini-2.5-flash" }
+{ "status": "ok", "configured": true, "model": "models/gemini-3.8-flash" }
 ```
 
 `configured` is `false` when `GEMINI_API_KEY` is empty — the service still starts and answers 503.
@@ -123,7 +123,7 @@ sequenceDiagram
     J->>J: rate limit (15/min per client), validate
     J->>P: POST /api/chat {message} (AI_SERVICE_URL)
     P->>P: check key, build system instruction
-    P->>G: generate_content (timeout GEMINI_TIMEOUT_MS)
+    P->>G: generate_content (bounded retries, GEMINI_TIMEOUT_MS per attempt)
     G-->>P: answer
     P-->>J: {response}
     J-->>B: {response} or a translated error
@@ -145,11 +145,18 @@ path is server-to-server and needs no CORS.
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `GEMINI_API_KEY` | — | Required for answers; empty → 503 |
-| `GEMINI_MODEL` | `gemini-2.5-flash` | Model name; must exist for your key |
-| `GEMINI_TIMEOUT_MS` | `20000` | Per-call timeout in milliseconds |
+| `GEMINI_MODEL` | `models/gemini-3.8-flash` | Model name; must exist for your key |
+| `GEMINI_TIMEOUT_MS` | `30000` | Per-attempt timeout in milliseconds (1–30000) |
 | `AI_CORS_ORIGINS` | localhost/127.0.0.1 on 5173 and 3000 | Comma-separated origins for direct browser calls |
 | `PINECONE_API_KEY` | — | Only for the optional RAG scripts |
 | `PINECONE_INDEX_NAME` | `hospital-embeddings` | Only for the optional RAG scripts |
+
+The Gemini client is created once at FastAPI startup and reused. The SDK's internal retries are
+disabled so the service can bound retries itself: transient 429/500/502/503/504 responses receive
+at most two retries with exponential backoff and jitter. With the default timeout, the worst-case
+upstream request budget is about 93.5 seconds; keep Java's `AI_TIMEOUT_SECONDS` above that budget.
+Other errors are not retried. Logs include only the model, status, error type, attempt count and
+latency—not the prompt, upstream error body, patient details or API key.
 
 ## Safety behaviour
 
@@ -167,13 +174,20 @@ emergency number visible on the page (it is).
 
 ## Testing
 
-Smoke test with one real API call (needs a key):
+Run focused retry and startup tests without making network calls:
+
+```bat
+python -m unittest -v test_main
+```
+
+Smoke test the Gemini API independently with one synthetic request (needs a key):
 
 ```bat
 python test_models.py
 ```
 
-It prints the configured model, the answer, or the exact error. This is not part of the automated
+It uses the same timeout and bounded retry policy as the service. It prints the answer on success;
+on failure it prints only the upstream status and exception type. This is not part of the automated
 suite because it spends quota.
 
 Startup and error paths can be checked without a key:
@@ -183,9 +197,8 @@ curl http://127.0.0.1:8000/api/health
 python -c "import fastapi, uvicorn, google.genai, dotenv; print('deps ok')"
 ```
 
-Verified for this version: dependencies install in a clean virtual environment, Uvicorn starts, and
-`/api/health` answers without a key. A live Gemini answer was **not** verified here because no key is
-available in this environment.
+`/api/health` answers without a key. The live smoke test requires a Gemini key and spends API quota;
+its result depends on current upstream availability.
 
 ## Experimental RAG scripts (optional)
 
@@ -217,7 +230,7 @@ They are intentionally excluded from the supported feature set.
 | `ModuleNotFoundError: fastapi` | Activate `venv` (or run `venv\Scripts\python.exe`). |
 | `configured: false` | `GEMINI_API_KEY` empty or `.env` missing/not in `backend_ai/`. |
 | 503 from the Java API | This service is not running, or `AI_SERVICE_URL` points to the wrong port. |
-| 502 / "temporarily unavailable" | Invalid key, quota exhausted, wrong model name, network issue. The console prints `Gemini error: ...`. |
+| 502 / "temporarily unavailable" | The bounded retries were exhausted or Gemini returned a non-retryable error. Check the logged status and error type; logs intentionally omit prompts and upstream response bodies. |
 | 504 / "took too long" | Gemini exceeded `AI_TIMEOUT_SECONDS` (Java) or `GEMINI_TIMEOUT_MS` (this service). |
 | 429 "Too many questions" | Java-side limit: 15 questions per minute per client. |
 | `Address already in use` on 8000 | Another Uvicorn instance; stop it or use `--port 8001` and update `AI_SERVICE_URL`. |

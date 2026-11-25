@@ -31,7 +31,6 @@ public final class Http {
     private static final int MAX_BODY_BYTES = 64 * 1024;
     /** Same upper bound as {@link security.PasswordHasher#isStrongEnough(String)}. */
     private static final int MAX_PASSWORD_LENGTH = 200;
-    private static final String BODY_ATTRIBUTE = "parsedBody";
     private static final Pattern EMAIL = Pattern.compile("^[^\\s@]+@[^\\s@]+\\.[^\\s@]{2,}$");
 
     private Http() {
@@ -53,15 +52,13 @@ public final class Http {
     }
 
     public static JsonObject body(HttpExchange ex) {
-        Object cached = ex.getAttribute(BODY_ATTRIBUTE);
-        if (cached instanceof JsonObject object) return object;
+        // HttpExchange attributes are shared by the HttpContext, not isolated per request.
         try {
             String raw = new String(ex.getRequestBody().readNBytes(MAX_BODY_BYTES + 1), StandardCharsets.UTF_8);
             if (raw.length() > MAX_BODY_BYTES) throw ApiException.badRequest("The request body is too large.");
             if (raw.isBlank()) throw ApiException.badRequest("A JSON request body is required.");
             JsonElement parsed = JsonParser.parseString(raw);
             if (!parsed.isJsonObject()) throw ApiException.badRequest("The request body must be a JSON object.");
-            ex.setAttribute(BODY_ATTRIBUTE, parsed.getAsJsonObject());
             return parsed.getAsJsonObject();
         } catch (IOException e) {
             throw ApiException.badRequest("Could not read the request body.");
