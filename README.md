@@ -77,8 +77,8 @@ project and is documented so that another developer can clone it and run everyth
 
 - Today view: today's appointments, next patient, week strip, "mark as seen".
 - Appointments: search, book for an assigned patient, reschedule, cancel, change status.
-- Consultations: record diagnosis, treatment and notes on completed appointments, edit them, and read
-  a patient's earlier notes.
+- Patients: view assigned patients and patient profiles, create consultations, edit them, and read
+  each patient's consultation history.
 - Profile: name, phone, office, email, working days, working hours, visit length and password change.
 
 ## Technology stack
@@ -143,7 +143,7 @@ GL-Project/
 │   ├── vite.config.js
 │   └── src/
 │       ├── admin/                dashboard layout, overview, doctors, patients, accounts, settings
-│       ├── doctor/               layout, today, appointments, consultations, profile
+│       ├── doctor/               layout, today, appointments, patients, consultations, profile
 │       ├── components/           UI kit, shell, modals, toasts, route guard, assistant
 │       ├── pages/                public Visit Us page, staff login
 │       ├── services/             API client, auth, hospital settings
@@ -553,8 +553,9 @@ meaningful status code. Protected routes need `Authorization: Bearer <token>`.
 | GET | `/doctors/me/patients/{id}/consultations` | doctor | That patient's consultation history |
 | GET / POST | `/doctors/me/appointments` | doctor | List (`from`, `to`, `status`) / book |
 | PUT | `/doctors/me/appointments/{id}` | doctor | Reschedule / change patient |
-| PATCH | `/doctors/me/appointments/{id}/status` | doctor | `scheduled`, `completed`, `cancelled`, `missed` |
-| GET / POST | `/doctors/me/consultations` | doctor | List / create notes |
+| PATCH | `/doctors/me/appointments/{id}/status` | doctor | `scheduled`, `in_progress`, `completed`, `cancelled`, `missed` |
+| GET / POST | `/doctors/me/consultations` | doctor | List / record notes for an assigned patient, optionally linked to any appointment status |
+| GET | `/doctors/me/consultations/eligible` | doctor | Appointments of any status without a linked consultation |
 | PUT | `/doctors/me/consultations/{id}` | doctor | Update notes |
 | GET | `/admin/stats` | admin | Dashboard totals |
 | GET | `/admin/activity` | admin | Recent appointments, consultations, accounts |
@@ -627,6 +628,7 @@ java -cp ".tmp\test-classes;backend\out;backend\lib/*" PasswordInputTest
 java -cp ".tmp\test-classes;backend\out;backend\lib/*" AuthServiceTest
 java -cp ".tmp\test-classes;backend\out;backend\lib/*" AdministratorBootstrapTest
 java -cp ".tmp\test-classes;backend\out;backend\lib/*" HttpBodyTest
+java -cp ".tmp\test-classes;backend\out;backend\lib/*" DoctorWorkflowTest
 ```
 
 - `PasswordHasherTest` covers hash format, correct/incorrect passwords, per-password salt, malformed
@@ -643,6 +645,10 @@ java -cp ".tmp\test-classes;backend\out;backend\lib/*" HttpBodyTest
   hash, multiple administrators and two concurrent starts.
 - `HttpBodyTest` verifies that separate requests handled by one `HttpServer` context each parse their
   own JSON body.
+- `DoctorWorkflowTest` tests the authenticated booking and consultation APIs, including the 30-patient
+  cap, cross-doctor isolation, one-consultation-per-appointment and transaction rollback. It uses a
+  disposable MySQL database at `WORKFLOW_TEST_MYSQL_HOST_PORT` (default `127.0.0.1:3307`) and removes
+  only that uniquely named test database.
 
 ### Frontend checks
 

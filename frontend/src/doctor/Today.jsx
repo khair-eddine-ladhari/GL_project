@@ -83,10 +83,19 @@ export default function Today() {
       setJustSeen(a.id)
       toast(`Marked ${a.patient.name} as seen`, {
         action: {
-          label: 'Add notes',
+          label: 'Record consultation',
           onClick: () => openConsultation({ ...a, status: 'completed' }),
         },
       })
+    } catch (err) {
+      toast(err.message, { tone: 'error' })
+    }
+  }
+
+  const startVisit = async (a) => {
+    try {
+      await updateAppointment(a.id, { status: 'in_progress' })
+      toast(`Visit started for ${a.patient.name}`)
     } catch (err) {
       toast(err.message, { tone: 'error' })
     }
@@ -234,6 +243,7 @@ export default function Today() {
                           className={cx(
                             'relative grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 overflow-hidden rounded-xl border px-3.5 py-2.5 transition-[box-shadow,background-color,border-color] duration-300 hover:shadow-lift sm:grid-cols-[106px_minmax(0,1fr)_auto]',
                             a.status === 'completed' && 'border-line bg-[#f4f7fa]',
+                            a.status === 'in_progress' && 'border-[#cce7e1] bg-[#edf7f4]',
                             a.status === 'missed' && 'border-[#f6dcc4] bg-[#fff7f0]',
                             a.status === 'scheduled' && 'border-[#dbe5f0] bg-[#eef3f9]',
                           )}
@@ -266,20 +276,25 @@ export default function Today() {
                                 className="inline-flex items-center gap-2"
                               >
                                 <Badge tone="done"><CheckIcon width={14} height={14} />Seen</Badge>
-                                <PillButton onClick={() => openConsultation(a)}>
-                                  {consultationsFor(a.patientId).some((c) => c.appointmentId === a.id)
-                                    ? 'Consultation'
-                                    : 'Add notes'}
-                                </PillButton>
                               </motion.span>
                             )}
                             {a.status === 'missed' && <Badge key="missed" tone="missed">Missed</Badge>}
                             {a.status === 'scheduled' && (
-                              <motion.span key="btn" exit={{ scale: 0.8, opacity: 0 }}>
+                              <motion.span key="start" exit={{ scale: 0.8, opacity: 0 }}>
+                                <PillButton onClick={() => startVisit(a)}>Start visit</PillButton>
+                              </motion.span>
+                            )}
+                            {a.status === 'in_progress' && (
+                              <motion.span key="in-progress" exit={{ scale: 0.8, opacity: 0 }}>
                                 <PillButton onClick={() => markSeen(a)}>Mark as seen</PillButton>
                               </motion.span>
                             )}
                           </AnimatePresence>
+                          <PillButton onClick={() => openConsultation(a)}>
+                            {consultationsFor(a.patientId).some((c) => c.appointmentId === a.id)
+                              ? 'Consultation'
+                              : 'Record consultation'}
+                          </PillButton>
                         </motion.div>
                       ))
                     )}

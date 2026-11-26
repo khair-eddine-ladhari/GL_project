@@ -173,7 +173,11 @@ public final class HospitalServer {
         routes.add(new Route("PATCH", pattern("/api/doctors/me/appointments/(\\d+)/status"), DOCTOR,
             HospitalServer::appointmentStatus));
         routes.add(new Route("GET", pattern("/api/doctors/me/consultations"), DOCTOR, HospitalServer::doctorConsultations));
+        routes.add(new Route("GET", pattern("/api/doctors/me/consultations/eligible"), DOCTOR,
+            HospitalServer::eligibleConsultationAppointments));
         routes.add(new Route("POST", pattern("/api/doctors/me/consultations"), DOCTOR, HospitalServer::createConsultation));
+        routes.add(new Route("GET", pattern("/api/doctors/me/consultations/(\\d+)"), DOCTOR,
+            HospitalServer::doctorConsultation));
         routes.add(new Route("PUT", pattern("/api/doctors/me/consultations/(\\d+)"), DOCTOR,
             HospitalServer::updateConsultation));
 
@@ -398,7 +402,8 @@ public final class HospitalServer {
         LocalDate to = optionalDate(ex, "to");
         String status = Http.queryValue(ex, "status");
         if (status != null) {
-            status = Http.oneOf(status, "status", List.of("scheduled", "completed", "cancelled", "missed"));
+            status = Http.oneOf(status, "status",
+                List.of("scheduled", "in_progress", "completed", "cancelled", "missed"));
         }
         List<Map<String, Object>> rows = new ArrayList<>();
         for (Appointment appointment : APPOINTMENTS.getAppointmentsByDoctor(doctor.getId(), from, to, status)) {
@@ -410,7 +415,6 @@ public final class HospitalServer {
     private static Object createAppointment(HttpExchange ex, Matcher path, Session session) throws Exception {
         JsonObject body = Http.body(ex);
         Doctor doctor = requireDoctor(session);
-        long patientId = Http.requiredId(body, "patientId", "Patient");
         LocalDateTime date = Http.dateTime(body, "appointmentDate", "Appointment date");
         String reason = Http.optionalString(body, "reason", "Reason", 255);
 
@@ -418,11 +422,52 @@ public final class HospitalServer {
             throw ApiException.badRequest("Choose a realistic appointment date.");
         }
 
-        long id = APPOINTMENTS.create(doctor.getId(), patientId, date, reason);
-        if (id < 0) throw ApiException.badRequest("That patient is not assigned to you.");
+        Long existingPatientId = body.has("patientId") && !body.get("patientId").isJsonNull()
+            ? Http.requiredId(body, "patientId", "Patient") : null;
+        JsonObject patient = null;
+        String firstName = null;
+        String lastName = null;
+        LocalDate birthDate = null;
+        String email = null;
+        String gender = null;
+        String phone = null;
+        String address = null;
+        if (existingPatientId == null) {
+            if (!body.has("patient") || !body.get("patient").isJsonObject()) {
+                throw ApiException.badRequest("Choose an existing patient or provide new patient information.");
+            }
+            patient = body.getAsJsonObject("patient");
+            firstName = Http.requiredString(patient, "firstName", "First name", 50);
+            lastName = Http.requiredString(patient, "lastName", "Last name", 50);
+            birthDate = Http.date(patient, "birthDate", "Birth date");
+            if (birthDate.isAfter(LocalDate.now())) {
+                throw ApiException.badRequest("Birth date cannot be in the future.");
+            }
+            email = Http.email(patient, "email", "Email", false);
+            gender = Http.optionalString(patient, "gender", "Gender", 20);
+            phone = Http.optionalString(patient, "phone", "Phone", 20);
+            address = Http.optionalString(patient, "address", "Address", 255);
+        } else if (body.has("patient") && !body.get("patient").isJsonNull()) {
+            throw ApiException.badRequest("Send either patientId or new patient information, not both.");
+        }
 
-        Appointment created = APPOINTMENTS.find(doctor.getId(), id);
-        return new Http.Response(201, appointmentJson(created));
+        AppointmentDAO.Booking booking;
+        try {
+            booking = APPOINTMENTS.createForDoctor(doctor.getId(), existingPatientId, firstName, lastName,
+                birthDate, email, gender, phone, address, date, reason);
+        } catch (AppointmentDAO.PatientLimitExceededException e) {
+            throw ApiException.conflict("A doctor can have at most 30 assigned active patients.");
+        } catch (AppointmentDAO.PatientNotFoundException e) {
+            throw ApiException.notFound("Patient not found or not assigned to you.");
+        } catch (AppointmentDAO.DoctorUnavailableException e) {
+            throw ApiException.forbidden("This doctor profile is not active.");
+        }
+
+        Map<String, Object> response = appointmentJson(
+            APPOINTMENTS.find(doctor.getId(), booking.appointmentId()));
+        response.put("patient", patientJson(PATIENTS.getPatientById(doctor.getId(), booking.patientId())));
+        response.put("patientCreated", booking.patientCreated());
+        return new Http.Response(201, response);
     }
 
     private static Object updateAppointment(HttpExchange ex, Matcher path, Session session) throws Exception {
@@ -449,7 +494,7 @@ public final class HospitalServer {
         Doctor doctor = requireDoctor(session);
         long id = Long.parseLong(Http.pathParam(path, 1));
         String status = Http.oneOf(Http.requiredString(body, "status", "Status", 20), "Status",
-            List.of("scheduled", "completed", "cancelled", "missed"));
+            List.of("scheduled", "in_progress", "completed", "cancelled", "missed"));
 
         if (!APPOINTMENTS.updateStatus(doctor.getId(), id, status)) {
             throw ApiException.notFound("Appointment not found.");
@@ -467,23 +512,63 @@ public final class HospitalServer {
         return rows;
     }
 
+    private static Object eligibleConsultationAppointments(
+            HttpExchange ex, Matcher path, Session session) throws Exception {
+        Doctor doctor = requireDoctor(session);
+        List<Map<String, Object>> rows = new ArrayList<>();
+        for (Appointment appointment : APPOINTMENTS.getAppointmentsWithoutConsultation(doctor.getId())) {
+            rows.add(appointmentJson(appointment));
+        }
+        return rows;
+    }
+
+    private static Object doctorConsultation(HttpExchange ex, Matcher path, Session session) throws Exception {
+        Doctor doctor = requireDoctor(session);
+        long id = Long.parseLong(Http.pathParam(path, 1));
+        Consultation consultation = CONSULTATIONS.find(doctor.getId(), id);
+        if (consultation == null) throw ApiException.notFound("Consultation not found.");
+        return consultationJson(consultation);
+    }
+
     private static Object createConsultation(HttpExchange ex, Matcher path, Session session) throws Exception {
         JsonObject body = Http.body(ex);
         Doctor doctor = requireDoctor(session);
-        long appointmentId = Http.requiredId(body, "appointmentId", "Appointment");
+        Long appointmentId = body.has("appointmentId") && !body.get("appointmentId").isJsonNull()
+            ? Http.requiredId(body, "appointmentId", "Appointment") : null;
+        Long patientId = body.has("patientId") && !body.get("patientId").isJsonNull()
+            ? Http.requiredId(body, "patientId", "Patient") : null;
+        if (appointmentId == null && patientId == null) {
+            throw ApiException.badRequest("Appointment or patient is required.");
+        }
+        String symptoms = Http.optionalString(body, "symptoms", "Symptoms", 4000);
         String diagnosis = Http.requiredString(body, "diagnosis", "Diagnosis", 2000);
         String treatment = Http.optionalString(body, "treatment", "Treatment", 2000);
+        String prescription = Http.optionalString(body, "prescription", "Prescription", 4000);
         String notes = Http.optionalString(body, "notes", "Notes", 4000);
+        LocalDateTime consultationDate = body.has("consultationDate")
+            ? Http.dateTime(body, "consultationDate", "Consultation date") : null;
 
-        if (APPOINTMENTS.find(doctor.getId(), appointmentId) == null) {
-            throw ApiException.notFound("Appointment not found.");
+        long id;
+        if (appointmentId != null) {
+            Appointment appointment = APPOINTMENTS.find(doctor.getId(), appointmentId);
+            if (appointment == null) throw ApiException.notFound("Appointment not found.");
+            if (patientId != null && patientId != appointment.getPatientId()) {
+                throw ApiException.badRequest("Patient does not match the appointment.");
+            }
+            if (CONSULTATIONS.existsForAppointment(appointmentId)) {
+                throw ApiException.conflict("This appointment already has a consultation. Edit it instead.");
+            }
+            id = CONSULTATIONS.createForAppointment(doctor.getId(), appointmentId, patientId, symptoms,
+                diagnosis, treatment, prescription, notes, consultationDate);
+        } else {
+            if (PATIENTS.getPatientById(doctor.getId(), patientId) == null) {
+                throw ApiException.notFound("Patient not found.");
+            }
+            id = CONSULTATIONS.createForPatient(doctor.getId(), patientId, symptoms, diagnosis,
+                treatment, prescription, notes, consultationDate);
         }
-        if (CONSULTATIONS.existsForAppointment(appointmentId)) {
-            throw ApiException.conflict("This appointment already has a consultation. Edit it instead.");
-        }
-        long id = CONSULTATIONS.create(doctor.getId(), appointmentId, diagnosis, treatment, notes);
         if (id < 0) {
-            throw ApiException.badRequest("Only a completed appointment of yours can be recorded.");
+            throw ApiException.notFound("Assigned patient or appointment not found.");
         }
         return new Http.Response(201, consultationJson(CONSULTATIONS.find(doctor.getId(), id)));
     }
@@ -492,13 +577,23 @@ public final class HospitalServer {
         JsonObject body = Http.body(ex);
         Doctor doctor = requireDoctor(session);
         long id = Long.parseLong(Http.pathParam(path, 1));
-        if (CONSULTATIONS.find(doctor.getId(), id) == null) throw ApiException.notFound("Consultation not found.");
+        Consultation existing = CONSULTATIONS.find(doctor.getId(), id);
+        if (existing == null) throw ApiException.notFound("Consultation not found.");
 
+        String symptoms = body.has("symptoms")
+            ? Http.optionalString(body, "symptoms", "Symptoms", 4000) : existing.getSymptoms();
         String diagnosis = Http.requiredString(body, "diagnosis", "Diagnosis", 2000);
-        String treatment = Http.optionalString(body, "treatment", "Treatment", 2000);
-        String notes = Http.optionalString(body, "notes", "Notes", 4000);
+        String treatment = body.has("treatment")
+            ? Http.optionalString(body, "treatment", "Treatment", 2000) : existing.getTreatment();
+        String prescription = body.has("prescription")
+            ? Http.optionalString(body, "prescription", "Prescription", 4000) : existing.getPrescription();
+        String notes = body.has("notes")
+            ? Http.optionalString(body, "notes", "Notes", 4000) : existing.getNotes();
+        LocalDateTime consultationDate = body.has("consultationDate")
+            ? Http.dateTime(body, "consultationDate", "Consultation date") : null;
 
-        CONSULTATIONS.update(doctor.getId(), id, diagnosis, treatment, notes);
+        CONSULTATIONS.update(doctor.getId(), id, symptoms, diagnosis, treatment, prescription, notes,
+            consultationDate);
         return consultationJson(CONSULTATIONS.find(doctor.getId(), id));
     }
 
@@ -759,6 +854,7 @@ public final class HospitalServer {
         String firstName = Http.requiredString(body, "firstName", "First name", 50);
         String lastName = Http.requiredString(body, "lastName", "Last name", 50);
         LocalDate birthDate = Http.date(body, "birthDate", "Birth date");
+        String email = Http.email(body, "email", "Email", false);
         String gender = Http.optionalString(body, "gender", "Gender", 20);
         String phone = Http.optionalString(body, "phone", "Phone", 20);
         String address = Http.optionalString(body, "address", "Address", 255);
@@ -774,7 +870,8 @@ public final class HospitalServer {
             }
         }
 
-        long id = PATIENTS.createWithDoctor(firstName, lastName, birthDate, gender, phone, address, doctorId);
+        long id = PATIENTS.createWithDoctor(firstName, lastName, birthDate, gender, phone, address, email, doctorId);
+        if (id == -2) throw ApiException.conflict("A doctor can have at most 30 assigned active patients.");
         if (id < 0) throw ApiException.badRequest("Assign patients to an active doctor.");
         Map<String, Object> response = new LinkedHashMap<>();
         response.put("id", id);
@@ -792,6 +889,7 @@ public final class HospitalServer {
         String lastName = orElse(Http.optionalString(body, "lastName", "Last name", 50), patient.getLastName());
         LocalDate birthDate = body.has("birthDate")
             ? Http.date(body, "birthDate", "Birth date") : patient.getBirthDate();
+        String email = body.has("email") ? Http.email(body, "email", "Email", false) : patient.getEmail();
         String gender = body.has("gender") ? Http.optionalString(body, "gender", "Gender", 20) : patient.getGender();
         String phone = body.has("phone") ? Http.optionalString(body, "phone", "Phone", 20) : patient.getPhone();
         String address = body.has("address") ? Http.optionalString(body, "address", "Address", 255) : patient.getAddress();
@@ -799,7 +897,7 @@ public final class HospitalServer {
         if (birthDate == null) throw ApiException.badRequest("Birth date is required.");
         if (birthDate.isAfter(LocalDate.now())) throw ApiException.badRequest("Birth date cannot be in the future.");
 
-        PATIENTS.update(id, firstName, lastName, birthDate, gender, phone, address);
+        PATIENTS.update(id, firstName, lastName, birthDate, gender, phone, address, email);
         return patientJson(PATIENTS.findById(id));
     }
 
@@ -813,7 +911,9 @@ public final class HospitalServer {
         if ("inactive".equals(doctor.getStatus())) {
             throw ApiException.badRequest("Assign patients to an active doctor.");
         }
-        PATIENTS.assignDoctor(patientId, doctorId);
+        if (!PATIENTS.assignDoctor(patientId, doctorId)) {
+            throw ApiException.conflict("The doctor must be active and have fewer than 30 assigned patients.");
+        }
 
         Map<String, Object> response = new LinkedHashMap<>();
         response.put("assigned", true);
@@ -912,6 +1012,7 @@ public final class HospitalServer {
         json.put("gender", patient.getGender());
         json.put("phone", patient.getPhone());
         json.put("address", patient.getAddress());
+        json.put("email", patient.getEmail());
         return json;
     }
 
@@ -962,8 +1063,10 @@ public final class HospitalServer {
         json.put("appointmentId", consultation.getAppointmentId());
         json.put("patientId", consultation.getPatientId());
         json.put("patientName", consultation.getPatientName());
+        json.put("symptoms", consultation.getSymptoms());
         json.put("diagnosis", consultation.getDiagnosis());
         json.put("treatment", consultation.getTreatment());
+        json.put("prescription", consultation.getPrescription());
         json.put("notes", consultation.getNotes());
         json.put("consultationDate", consultation.getConsultationDate() == null
             ? null : consultation.getConsultationDate().toString());

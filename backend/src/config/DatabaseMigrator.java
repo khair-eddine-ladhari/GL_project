@@ -21,9 +21,10 @@ import java.util.Map;
  * Additive, idempotent database migration.
  *
  * Nothing is dropped. Tables and columns are created only when missing, so an
- * existing hospital_db from the original dump is upgraded in place. The only
- * row-level change is the administrator bootstrap, which may set the password of
- * the bootstrap account once (see {@link #ensureAdministrator}).
+ * existing hospital_db from the original dump is upgraded in place. Existing
+ * consultations receive doctor and patient ownership copied from their linked
+ * appointment; clinical content is preserved. Administrator bootstrap may set
+ * the bootstrap account password once (see {@link #ensureAdministrator}).
  */
 public final class DatabaseMigrator {
 
@@ -46,9 +47,11 @@ public final class DatabaseMigrator {
             try {
                 createTables(con);
                 addMissingColumns(con, log);
+                backfillConsultationOwnership(con, log);
                 widenStatusEnums(con);
                 backfillStaffIds(con);
                 addIndexes(con);
+                addConsultationAssignmentForeignKey(con);
                 seedSettings(con);
                 ensureAdministrator(con, log);
             } finally {
@@ -145,12 +148,14 @@ public final class DatabaseMigrator {
               first_name varchar(50) NOT NULL,
               last_name varchar(50) NOT NULL,
               birth_date date NOT NULL,
+              email varchar(150) DEFAULT NULL,
               gender varchar(20) DEFAULT NULL,
               phone varchar(20) DEFAULT NULL,
               address varchar(255) DEFAULT NULL,
               created_at datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
               updated_at datetime NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
               PRIMARY KEY (id),
+              UNIQUE KEY uq_patients_email (email),
               KEY idx_patients_name (last_name, first_name)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
             """,
@@ -171,7 +176,7 @@ public final class DatabaseMigrator {
               doctor_id int NOT NULL,
               patient_id int NOT NULL,
               appointment_date datetime NOT NULL,
-              status enum('scheduled','completed','cancelled','missed') NOT NULL DEFAULT 'scheduled',
+              status enum('scheduled','in_progress','completed','cancelled','missed') NOT NULL DEFAULT 'scheduled',
               reason varchar(255) DEFAULT NULL,
               created_at datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
               updated_at datetime NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
@@ -185,15 +190,23 @@ public final class DatabaseMigrator {
             """
             CREATE TABLE IF NOT EXISTS consultations (
               id int NOT NULL AUTO_INCREMENT,
-              appointment_id int NOT NULL,
+              appointment_id int DEFAULT NULL,
+              patient_id int NOT NULL,
+              doctor_id int NOT NULL,
+              symptoms text,
               diagnosis text,
               treatment text,
+              prescription text,
               notes text,
               consultation_date datetime DEFAULT CURRENT_TIMESTAMP,
               updated_at datetime NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
               PRIMARY KEY (id),
               UNIQUE KEY appointment_id (appointment_id),
-              CONSTRAINT consultations_ibfk_1 FOREIGN KEY (appointment_id) REFERENCES appointments (id)
+              KEY idx_consultations_patient_date (patient_id, consultation_date),
+              KEY idx_consultations_doctor_date (doctor_id, consultation_date),
+              CONSTRAINT consultations_ibfk_1 FOREIGN KEY (appointment_id) REFERENCES appointments (id),
+              CONSTRAINT fk_consultations_assignment FOREIGN KEY (doctor_id, patient_id)
+                REFERENCES doctor_patients (doctor_id, patient_id)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
             """,
             """
@@ -246,6 +259,7 @@ public final class DatabaseMigrator {
             new String[]{"updated_at", "ALTER TABLE doctors ADD COLUMN updated_at datetime NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP"}
         ));
         additions.put("patients", List.of(
+            new String[]{"email", "ALTER TABLE patients ADD COLUMN email varchar(150) DEFAULT NULL"},
             new String[]{"created_at", "ALTER TABLE patients ADD COLUMN created_at datetime NOT NULL DEFAULT CURRENT_TIMESTAMP"},
             new String[]{"updated_at", "ALTER TABLE patients ADD COLUMN updated_at datetime NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP"}
         ));
@@ -254,6 +268,10 @@ public final class DatabaseMigrator {
             new String[]{"updated_at", "ALTER TABLE appointments ADD COLUMN updated_at datetime NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP"}
         ));
         additions.put("consultations", List.<String[]>of(
+            new String[]{"patient_id", "ALTER TABLE consultations ADD COLUMN patient_id int DEFAULT NULL"},
+            new String[]{"doctor_id", "ALTER TABLE consultations ADD COLUMN doctor_id int DEFAULT NULL"},
+            new String[]{"symptoms", "ALTER TABLE consultations ADD COLUMN symptoms text"},
+            new String[]{"prescription", "ALTER TABLE consultations ADD COLUMN prescription text"},
             new String[]{"updated_at", "ALTER TABLE consultations ADD COLUMN updated_at datetime NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP"}
         ));
 
@@ -269,6 +287,42 @@ public final class DatabaseMigrator {
         }
     }
 
+    private static void backfillConsultationOwnership(Connection con, PrintStream log) throws SQLException {
+        try (Statement st = con.createStatement()) {
+            int updated = st.executeUpdate("""
+                UPDATE consultations c
+                JOIN appointments a ON a.id = c.appointment_id
+                SET c.patient_id = a.patient_id, c.doctor_id = a.doctor_id
+                WHERE c.patient_id IS NULL OR c.doctor_id IS NULL
+                """);
+            if (updated > 0) log.println("Backfilled ownership for " + updated + " consultation(s).");
+        }
+
+        try (Statement st = con.createStatement();
+             ResultSet rs = st.executeQuery(
+                 "SELECT COUNT(*) FROM consultations WHERE patient_id IS NULL OR doctor_id IS NULL")) {
+            if (!rs.next() || rs.getLong(1) != 0) {
+                throw new SQLException("Could not backfill ownership for every existing consultation.");
+            }
+        }
+
+        if (!isNullable(con, "consultations", "appointment_id")) {
+            try (Statement st = con.createStatement()) {
+                st.executeUpdate("ALTER TABLE consultations MODIFY COLUMN appointment_id int DEFAULT NULL");
+            }
+        }
+        if (isNullable(con, "consultations", "patient_id")
+                || isNullable(con, "consultations", "doctor_id")) {
+            try (Statement st = con.createStatement()) {
+                st.executeUpdate("""
+                    ALTER TABLE consultations
+                    MODIFY COLUMN patient_id int NOT NULL,
+                    MODIFY COLUMN doctor_id int NOT NULL
+                    """);
+            }
+        }
+    }
+
     private static void widenStatusEnums(Connection con) throws SQLException {
         String doctorStatus = columnType(con, "doctors", "status");
         if (doctorStatus != null && !doctorStatus.contains("inactive")) {
@@ -277,9 +331,10 @@ public final class DatabaseMigrator {
             }
         }
         String appointmentStatus = columnType(con, "appointments", "status");
-        if (appointmentStatus != null && !appointmentStatus.contains("missed")) {
+        if (appointmentStatus != null
+                && (!appointmentStatus.contains("missed") || !appointmentStatus.contains("in_progress"))) {
             try (Statement st = con.createStatement()) {
-                st.executeUpdate("ALTER TABLE appointments MODIFY COLUMN status enum('scheduled','completed','cancelled','missed') NOT NULL DEFAULT 'scheduled'");
+                st.executeUpdate("ALTER TABLE appointments MODIFY COLUMN status enum('scheduled','in_progress','completed','cancelled','missed') NOT NULL DEFAULT 'scheduled'");
             }
         }
     }
@@ -294,8 +349,30 @@ public final class DatabaseMigrator {
 
     private static void addIndexes(Connection con) throws SQLException {
         addIndexIfMissing(con, "doctors", "staff_id", "CREATE UNIQUE INDEX staff_id ON doctors (staff_id)");
+        addIndexIfMissing(con, "patients", "uq_patients_email", "CREATE UNIQUE INDEX uq_patients_email ON patients (email)");
         addIndexIfMissing(con, "patients", "idx_patients_name", "CREATE INDEX idx_patients_name ON patients (last_name, first_name)");
         addIndexIfMissing(con, "appointments", "idx_appointments_date", "CREATE INDEX idx_appointments_date ON appointments (appointment_date)");
+        addIndexIfMissing(con, "consultations", "idx_consultations_patient_date",
+            "CREATE INDEX idx_consultations_patient_date ON consultations (patient_id, consultation_date)");
+        addIndexIfMissing(con, "consultations", "idx_consultations_doctor_date",
+            "CREATE INDEX idx_consultations_doctor_date ON consultations (doctor_id, consultation_date)");
+    }
+
+    private static void addConsultationAssignmentForeignKey(Connection con) throws SQLException {
+        DatabaseMetaData meta = con.getMetaData();
+        try (ResultSet rs = meta.getImportedKeys(con.getCatalog(), null, "consultations")) {
+            while (rs.next()) {
+                if ("fk_consultations_assignment".equalsIgnoreCase(rs.getString("FK_NAME"))) return;
+            }
+        }
+        try (Statement st = con.createStatement()) {
+            st.executeUpdate("""
+                ALTER TABLE consultations
+                ADD CONSTRAINT fk_consultations_assignment
+                FOREIGN KEY (doctor_id, patient_id)
+                REFERENCES doctor_patients (doctor_id, patient_id)
+                """);
+        }
     }
 
     private static void addIndexIfMissing(Connection con, String table, String index, String sql) throws SQLException {
@@ -460,6 +537,20 @@ public final class DatabaseMigrator {
         DatabaseMetaData meta = con.getMetaData();
         try (ResultSet rs = meta.getColumns(con.getCatalog(), null, table, column)) {
             return rs.next();
+        }
+    }
+
+    private static boolean isNullable(Connection con, String table, String column) throws SQLException {
+        String sql = """
+            SELECT IS_NULLABLE FROM information_schema.COLUMNS
+            WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ?
+            """;
+        try (PreparedStatement st = con.prepareStatement(sql)) {
+            st.setString(1, table);
+            st.setString(2, column);
+            try (ResultSet rs = st.executeQuery()) {
+                return rs.next() && "YES".equalsIgnoreCase(rs.getString(1));
+            }
         }
     }
 

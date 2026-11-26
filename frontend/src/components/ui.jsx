@@ -125,6 +125,7 @@ const badgeTones = {
   done: 'bg-ok-soft text-ok',
   active: 'bg-ok-soft text-ok',
   scheduled: 'bg-primary-soft text-[#2a4766]',
+  in_progress: 'bg-[#e6f4f1] text-[#247365]',
   missed: 'bg-peach text-peach-ink',
   leave: 'bg-peach text-peach-ink',
   inactive: 'bg-[#eef0f3] text-muted',

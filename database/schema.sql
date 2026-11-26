@@ -54,12 +54,14 @@ CREATE TABLE IF NOT EXISTS patients (
   first_name varchar(50) NOT NULL,
   last_name varchar(50) NOT NULL,
   birth_date date NOT NULL,
+  email varchar(150) DEFAULT NULL,
   gender varchar(20) DEFAULT NULL,
   phone varchar(20) DEFAULT NULL,
   address varchar(255) DEFAULT NULL,
   created_at datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at datetime NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (id),
+  UNIQUE KEY uq_patients_email (email),
   KEY idx_patients_name (last_name, first_name)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
@@ -78,7 +80,7 @@ CREATE TABLE IF NOT EXISTS appointments (
   doctor_id int NOT NULL,
   patient_id int NOT NULL,
   appointment_date datetime NOT NULL,
-  status enum('scheduled','completed','cancelled','missed') NOT NULL DEFAULT 'scheduled',
+  status enum('scheduled','in_progress','completed','cancelled','missed') NOT NULL DEFAULT 'scheduled',
   reason varchar(255) DEFAULT NULL,
   created_at datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at datetime NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
@@ -91,15 +93,23 @@ CREATE TABLE IF NOT EXISTS appointments (
 
 CREATE TABLE IF NOT EXISTS consultations (
   id int NOT NULL AUTO_INCREMENT,
-  appointment_id int NOT NULL,
+  appointment_id int DEFAULT NULL,
+  patient_id int NOT NULL,
+  doctor_id int NOT NULL,
+  symptoms text,
   diagnosis text,
   treatment text,
+  prescription text,
   notes text,
   consultation_date datetime DEFAULT CURRENT_TIMESTAMP,
   updated_at datetime NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (id),
   UNIQUE KEY appointment_id (appointment_id),
-  CONSTRAINT consultations_ibfk_1 FOREIGN KEY (appointment_id) REFERENCES appointments (id)
+  KEY idx_consultations_patient_date (patient_id, consultation_date),
+  KEY idx_consultations_doctor_date (doctor_id, consultation_date),
+  CONSTRAINT consultations_ibfk_1 FOREIGN KEY (appointment_id) REFERENCES appointments (id),
+  CONSTRAINT fk_consultations_assignment FOREIGN KEY (doctor_id, patient_id)
+    REFERENCES doctor_patients (doctor_id, patient_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
 CREATE TABLE IF NOT EXISTS auth_sessions (

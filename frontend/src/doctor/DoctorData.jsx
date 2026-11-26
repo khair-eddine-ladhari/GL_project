@@ -43,6 +43,21 @@ const profileFromApi = (d) => ({
 
 const patientName = (p) => [p.firstName, p.lastName].filter(Boolean).join(' ')
 
+function patientFromApi(p) {
+  return {
+    id: p.id,
+    firstName: p.firstName ?? '',
+    lastName: p.lastName ?? '',
+    name: p.name ?? patientName(p),
+    hhId: p.hhId ?? `HH-${String(p.id).padStart(6, '0')}`,
+    birthDate: p.birthDate ?? '',
+    gender: p.gender ?? '',
+    phone: p.phone ?? '',
+    email: p.email ?? '',
+    address: p.address ?? '',
+  }
+}
+
 // Java appointment → screen appointment.
 function appointmentFromApi(a, visitLength) {
   const [date, rest = ''] = String(a.appointmentDate).split('T')
@@ -66,11 +81,13 @@ function consultationFromApi(c) {
   const [date, rest = ''] = String(c.consultationDate ?? '').split('T')
   return {
     id: c.id,
-    appointmentId: c.appointmentId,
+    appointmentId: c.appointmentId ?? null,
     patientId: c.patientId,
     patientName: c.patientName ?? '',
     diagnosis: c.diagnosis ?? '',
+    symptoms: c.symptoms ?? '',
     treatment: c.treatment ?? '',
+    prescription: c.prescription ?? '',
     notes: c.notes ?? '',
     date,
     time: rest.slice(0, 5),
@@ -130,16 +147,25 @@ export function DoctorDataProvider({ children }) {
 
   const addAppointment = useCallback(
     async (data) => {
+      const body = {
+        appointmentDate: `${data.date}T${data.time}:00`,
+        reason: data.reason,
+      }
+      if (data.patientId) body.patientId = data.patientId
+      else body.patient = data.patient
+
       const saved = await api('/doctors/me/appointments', {
         method: 'POST',
-        body: {
-          patientId: data.patientId,
-          appointmentDate: `${data.date}T${data.time}:00`,
-          reason: data.reason,
-        },
+        body,
       })
       const appointment = appointmentFromApi(saved, profile.visitLength)
       setAppointments((list) => [...list, appointment])
+      if (saved.patient) {
+        const patient = patientFromApi(saved.patient)
+        setPatients((list) => list.some((item) => item.id === patient.id)
+          ? list.map((item) => item.id === patient.id ? patient : item)
+          : [...list, patient])
+      }
       return appointment
     },
     [profile.visitLength],
@@ -195,20 +221,23 @@ export function DoctorDataProvider({ children }) {
 
   const patchProfile = useCallback((patch) => setProfileState((p) => ({ ...p, ...patch })), [])
 
-  const addConsultation = useCallback(async ({ appointmentId, diagnosis, treatment, notes }) => {
+  const addConsultation = useCallback(async (data) => {
+    const { appointmentId, ...fields } = data
+    const body = { ...fields }
+    if (appointmentId != null) body.appointmentId = appointmentId
     const saved = await api('/doctors/me/consultations', {
       method: 'POST',
-      body: { appointmentId, diagnosis, treatment, notes },
+      body,
     })
     const consultation = consultationFromApi(saved)
     setConsultations((list) => [consultation, ...list])
     return consultation
   }, [])
 
-  const updateConsultation = useCallback(async (id, { diagnosis, treatment, notes }) => {
+  const updateConsultation = useCallback(async (id, fields) => {
     const saved = await api(`/doctors/me/consultations/${id}`, {
       method: 'PUT',
-      body: { diagnosis, treatment, notes },
+      body: fields,
     })
     const consultation = consultationFromApi(saved)
     setConsultations((list) => list.map((c) => (c.id === id ? consultation : c)))
@@ -219,6 +248,16 @@ export function DoctorDataProvider({ children }) {
     (patientId) => consultations.filter((c) => c.patientId === patientId),
     [consultations],
   )
+
+  const loadConsultationHistory = useCallback(async (patientId) => {
+    const history = (await api(`/doctors/me/patients/${patientId}/consultations`))
+      .map(consultationFromApi)
+    setConsultations((list) => [
+      ...list.filter((item) => item.patientId !== patientId),
+      ...history,
+    ])
+    return history
+  }, [])
 
   const value = useMemo(
     () => ({
@@ -233,6 +272,7 @@ export function DoctorDataProvider({ children }) {
       addConsultation,
       updateConsultation,
       consultationsFor,
+      loadConsultationHistory,
       reload: load,
     }),
     [
@@ -247,6 +287,7 @@ export function DoctorDataProvider({ children }) {
       addConsultation,
       updateConsultation,
       consultationsFor,
+      loadConsultationHistory,
       load,
     ],
   )

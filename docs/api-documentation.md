@@ -88,7 +88,7 @@ All errors have the shape:
 // patient
 {
   "id": 1, "firstName": "Leila", "lastName": "Mansouri", "name": "Leila Mansouri",
-  "hhId": "HH-000001", "birthDate": "1990-04-12", "gender": "Female",
+  "hhId": "HH-000001", "birthDate": "1990-04-12", "gender": "Female", "email": null,
   "phone": "22445566", "address": "Sousse"
 }
 
@@ -248,24 +248,60 @@ doctor.
 
 ### `GET /doctors/me/patients/{id}/consultations`
 
-That patient's consultation history for this doctor, newest first.
+That assigned patient's consultation history, newest first.
 
 ### `GET /doctors/me/appointments?from=&to=&status=`
 
 | Query | Meaning |
 | --- | --- |
 | `from`, `to` | inclusive ISO dates (`2026-11-01`) |
-| `status` | `scheduled`, `completed`, `cancelled`, `missed` |
+| `status` | `scheduled`, `in_progress`, `completed`, `cancelled`, `missed` |
 
 ### `POST /doctors/me/appointments`
 
+Submit either an assigned patient or a new patient with one request. The doctor ID is derived from
+the authenticated session. New-patient duplicates are matched by email when supplied, or by
+case-insensitive name, birth date and phone; a matching patient is reused and assigned to the doctor.
+Assignments count toward the 30-patient limit. The patient, assignment and scheduled appointment are
+created atomically.
+
+Existing patient:
+
+```json
+{
+  "patientId": 1,
+  "appointmentDate": "2026-12-01T10:00:00",
+  "reason": "Checkup"
+}
+```
+
+New patient:
+
+```json
+{
+  "patient": {
+    "firstName": "Leila",
+    "lastName": "Mansouri",
+    "birthDate": "1990-04-12",
+    "gender": "Female",
+    "phone": "22445566",
+    "email": "leila@example.test",
+    "address": "Sousse"
+  },
+  "appointmentDate": "2026-12-01T10:00:00",
+  "reason": "Checkup"
+}
+```
+
 | Field | Type | Required |
 | --- | --- | --- |
-| `patientId` | integer | yes, must be assigned to the doctor |
+| `patientId` | integer | yes for existing-patient flow; must already be assigned to the doctor |
+| `patient` | object | yes for new-patient flow; `firstName`, `lastName`, `birthDate` required; `gender`, `phone`, `email`, `address` optional |
 | `appointmentDate` | date-time | yes, year 2000–2100 |
 | `reason` | string | no, ≤ 255 |
 
-Success `201` with the appointment. Errors: `400` (unassigned patient, bad date), `401`, `403`.
+Success `201` with the appointment, patient details and `patientCreated`. Errors: `400` (invalid
+fields/date), `401`, `403`, `404` (patient not assigned), `409` (30-patient limit).
 
 ### `PUT /doctors/me/appointments/{id}`
 
@@ -278,27 +314,53 @@ doctor's; `400` when the new patient is not assigned.
 { "status": "completed" }
 ```
 
-Allowed: `scheduled`, `completed`, `cancelled`, `missed`. Returns the appointment.
+Allowed: `scheduled`, `in_progress`, `completed`, `cancelled`, `missed`. Returns the appointment.
 
 ### `GET /doctors/me/consultations?limit=100`
 
 The doctor's consultation notes, newest first. `limit` defaults to 100, max 200.
 
+### `GET /doctors/me/consultations/eligible`
+
+Returns this doctor's appointments of any status that do not yet have a linked consultation.
+
+### `GET /doctors/me/consultations/{id}`
+
+Returns consultation details only if it belongs to the authenticated doctor. This includes
+appointment-linked and patient-profile consultations; `404` is returned for another doctor's
+consultation.
+
 ### `POST /doctors/me/consultations`
 
 | Field | Type | Required |
 | --- | --- | --- |
-| `appointmentId` | integer | yes, must be a completed appointment of this doctor |
+| `appointmentId` | integer | one of `appointmentId` or `patientId`; must belong to this doctor |
+| `patientId` | integer | required when no `appointmentId` is supplied; patient must be assigned to this doctor |
 | `diagnosis` | string | yes, 1–2000 |
+| `symptoms` | string | no, ≤ 4000 |
 | `treatment` | string | no, ≤ 2000 |
+| `prescription` | string | no, ≤ 4000 |
 | `notes` | string | no, ≤ 4000 |
+| `consultationDate` | date-time | no; defaults to current time |
 
-`201` with the consultation; `400` if the appointment is not completed or not the doctor's; `409` if
-notes already exist for that appointment.
+Consultations can be recorded regardless of appointment status. If `appointmentId` is supplied, the
+consultation is linked to that appointment and its patient is determined from the appointment (a
+supplied `patientId` must match). If only `patientId` is supplied, the consultation is recorded
+directly for that assigned patient and `appointmentId` is `null`. `201` returns the consultation;
+`404` is returned for an unassigned patient or another doctor's appointment; `409` is returned when
+that appointment already has a consultation. Direct patient-profile consultations are not limited
+to one per patient.
 
 ### `PUT /doctors/me/consultations/{id}`
 
-Same fields as create except `appointmentId`. `404` when it is not the doctor's consultation.
+Accepts `diagnosis`, `symptoms`, `treatment`, `prescription`, `notes` and optional
+`consultationDate`. `404` when it is not the doctor's consultation. The consultation remains
+associated with its original patient and appointment. Consultations remain unique per linked
+appointment; a repeated create answers `409`.
+
+The Doctor dashboard provides `/doctor/patients` and `/doctor/patients/{id}`. The patient directory
+and profile's **New Consultation** action create an unlinked consultation for that assigned patient;
+an action opened from an appointment retains that appointment link.
 
 ## Administrator endpoints
 

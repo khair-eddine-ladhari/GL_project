@@ -184,7 +184,7 @@ erDiagram
       int doctor_id FK
       int patient_id FK
       datetime appointment_date
-      enum status "scheduled | completed | cancelled | missed"
+      enum status "scheduled | in_progress | completed | cancelled | missed"
       string reason
     }
     CONSULTATIONS {

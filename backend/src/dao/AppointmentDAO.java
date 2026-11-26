@@ -18,6 +18,12 @@ import java.util.Map;
 
 public class AppointmentDAO {
 
+    public record Booking(long appointmentId, long patientId, boolean patientCreated) {}
+
+    public static final class PatientLimitExceededException extends Exception {}
+    public static final class PatientNotFoundException extends Exception {}
+    public static final class DoctorUnavailableException extends Exception {}
+
     private static final String SELECT = """
         SELECT a.id, a.doctor_id, a.patient_id, a.appointment_date, a.status, a.reason,
                p.first_name, p.last_name, p.phone
@@ -47,6 +53,25 @@ public class AppointmentDAO {
         try (Connection con = DatabaseConnection.getConnection();
              PreparedStatement st = con.prepareStatement(sql.toString())) {
             for (int i = 0; i < args.size(); i++) st.setObject(i + 1, args.get(i));
+            try (ResultSet rs = st.executeQuery()) {
+                while (rs.next()) appointments.add(map(rs));
+            }
+        }
+        return appointments;
+    }
+
+    public List<Appointment> getAppointmentsWithoutConsultation(long doctorId) throws SQLException {
+        String sql = SELECT + """
+             WHERE a.doctor_id = ?
+               AND NOT EXISTS (
+                   SELECT 1 FROM consultations c WHERE c.appointment_id = a.id
+               )
+             ORDER BY a.appointment_date DESC
+            """;
+        List<Appointment> appointments = new ArrayList<>();
+        try (Connection con = DatabaseConnection.getConnection();
+             PreparedStatement st = con.prepareStatement(sql)) {
+            st.setLong(1, doctorId);
             try (ResultSet rs = st.executeQuery()) {
                 while (rs.next()) appointments.add(map(rs));
             }
@@ -85,6 +110,85 @@ public class AppointmentDAO {
             if (st.executeUpdate() == 0) return -1;
             try (ResultSet keys = st.getGeneratedKeys()) {
                 return keys.next() ? keys.getLong(1) : -1;
+            }
+        }
+    }
+
+    public Booking createForDoctor(long doctorId, Long existingPatientId,
+                                   String firstName, String lastName, LocalDate birthDate,
+                                   String email, String gender, String phone, String address,
+                                   LocalDateTime date, String reason)
+            throws SQLException, PatientLimitExceededException, PatientNotFoundException,
+            DoctorUnavailableException {
+        try (Connection con = DatabaseConnection.getConnection()) {
+            con.setAutoCommit(false);
+            try {
+                if (!PatientDAO.doctorIsActive(con, doctorId)) {
+                    throw new DoctorUnavailableException();
+                }
+
+                long patientId;
+                boolean patientCreated = false;
+                if (existingPatientId != null) {
+                    try (PreparedStatement st = con.prepareStatement(
+                            "SELECT id FROM patients WHERE id = ? FOR UPDATE")) {
+                        st.setLong(1, existingPatientId);
+                        try (ResultSet rs = st.executeQuery()) {
+                            if (!rs.next()) throw new PatientNotFoundException();
+                            patientId = rs.getLong(1);
+                        }
+                    }
+                    if (!PatientDAO.isAssigned(con, doctorId, patientId)) {
+                        throw new PatientNotFoundException();
+                    }
+                } else {
+                    Long duplicateId = PatientDAO.findDuplicate(
+                        con, firstName, lastName, birthDate, phone, email);
+                    if (duplicateId != null) {
+                        patientId = duplicateId;
+                    } else {
+                        patientId = -1;
+                        patientCreated = true;
+                    }
+                }
+
+                boolean assigned = patientId > 0 && PatientDAO.isAssigned(con, doctorId, patientId);
+                if (!assigned && PatientDAO.assignedPatientCount(con, doctorId)
+                        >= PatientDAO.MAX_ACTIVE_PATIENTS_PER_DOCTOR) {
+                    throw new PatientLimitExceededException();
+                }
+
+                if (patientCreated) {
+                    patientId = PatientDAO.insert(
+                        con, firstName, lastName, birthDate, gender, phone, address, email);
+                }
+                if (!assigned) PatientDAO.assign(con, doctorId, patientId);
+
+                long appointmentId;
+                String sql = """
+                    INSERT INTO appointments (doctor_id, patient_id, appointment_date, status, reason)
+                    VALUES (?, ?, ?, 'scheduled', ?)
+                    """;
+                try (PreparedStatement st = con.prepareStatement(sql, Statement.RETURN_GENERATED_KEYS)) {
+                    st.setLong(1, doctorId);
+                    st.setLong(2, patientId);
+                    st.setTimestamp(3, Timestamp.valueOf(date));
+                    st.setString(4, reason);
+                    st.executeUpdate();
+                    try (ResultSet keys = st.getGeneratedKeys()) {
+                        if (!keys.next()) throw new SQLException("Could not read the new appointment id");
+                        appointmentId = keys.getLong(1);
+                    }
+                }
+
+                con.commit();
+                return new Booking(appointmentId, patientId, patientCreated);
+            } catch (SQLException | RuntimeException | PatientLimitExceededException
+                     | PatientNotFoundException | DoctorUnavailableException e) {
+                con.rollback();
+                throw e;
+            } finally {
+                con.setAutoCommit(true);
             }
         }
     }

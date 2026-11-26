@@ -14,7 +14,13 @@ import {
   Avatar, Badge, Button, EmptyState, PageHeader, Panel, PillButton, SearchBox, cx, rowMotion, tbl, textLinkClass,
 } from '../components/ui.jsx'
 
-const statusLabel = { scheduled: 'Scheduled', completed: 'Completed', missed: 'Missed', cancelled: 'Cancelled' }
+const statusLabel = {
+  scheduled: 'Scheduled',
+  in_progress: 'In progress',
+  completed: 'Completed',
+  missed: 'Missed',
+  cancelled: 'Cancelled',
+}
 
 export default function Appointments() {
   const { appointments, updateAppointment, consultationsFor } = useDoctorData()
@@ -126,13 +132,11 @@ export default function Appointments() {
                         <PillButton onClick={() => openAppointment(a)}>
                           <PencilIcon />Edit
                         </PillButton>
-                        {a.status === 'completed' && (
-                          <PillButton onClick={() => openConsultation(a)}>
-                            {consultationsFor(a.patientId).some((c) => c.appointmentId === a.id)
-                              ? 'Consultation'
-                              : 'Add notes'}
-                          </PillButton>
-                        )}
+                        <PillButton onClick={() => openConsultation(a)}>
+                          {consultationsFor(a.patientId).some((c) => c.appointmentId === a.id)
+                            ? 'Consultation'
+                            : 'Record consultation'}
+                        </PillButton>
                         <PillButton
                           danger
                           onClick={() => setConfirm({ open: true, appt: a })}

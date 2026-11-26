@@ -14,6 +14,7 @@ import { GridIcon, CalendarIcon, UserIcon } from '../components/Icons.jsx'
 const nav = [
   { to: '/doctor', label: 'Today', icon: GridIcon, end: true },
   { to: '/doctor/appointments', label: 'Appointments', icon: CalendarIcon },
+  { to: '/doctor/patients', label: 'Patients', icon: UserIcon },
   { to: '/doctor/profile', label: 'Profile', icon: UserIcon },
 ]
 

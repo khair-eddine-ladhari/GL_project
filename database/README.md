@@ -102,7 +102,8 @@ users 1 ──── 0..1 doctors          (doctor profile; staff_id like DR-000
 users 1 ──── *    auth_sessions    (hashed tokens, expiry)
 doctors * ── * patients            via doctor_patients (composite PK)
 doctor_patients 1 ── * appointments (appointment's (doctor_id, patient_id) FKs this table)
-appointments 1 ──── 0..1 consultations (unique appointment_id)
+doctor_patients 1 ── * consultations (each note belongs to its assigned doctor and patient)
+appointments 1 ──── 0..1 consultations (nullable, unique appointment_id)
 hospital_settings                  (key/value public hospital details)
 ```
 
@@ -110,10 +111,10 @@ hospital_settings                  (key/value public hospital details)
 | --- | --- | --- |
 | `users` | `email` unique | Staff accounts: password hash, role (`ADMIN`/`DOCTOR`), active flag, name, phone, `password_changed_at` |
 | `doctors` | `user_id` unique, `staff_id` unique | Specialty, office, status (`active`/`leave`/`inactive`), working days, hours, visit length |
-| `patients` | — | Names, birth date, gender, phone, address. The public identifier `HH-000001` is derived from the id |
+| `patients` | `email` unique when supplied | Names, birth date, email, gender, phone, address. The public identifier `HH-000001` is derived from the id |
 | `doctor_patients` | `(doctor_id, patient_id)` PK | Which doctor may see which patient |
-| `appointments` | `(doctor_id, patient_id)` FK | Date/time, status (`scheduled`/`completed`/`cancelled`/`missed`), reason |
-| `consultations` | `appointment_id` unique | Diagnosis, treatment, notes, timestamp |
+| `appointments` | `(doctor_id, patient_id)` FK | Date/time, status (`scheduled`/`in_progress`/`completed`/`cancelled`/`missed`), reason |
+| `consultations` | `(doctor_id, patient_id)` FK; nullable unique `appointment_id` | Symptoms, diagnosis, treatment, prescription, notes, timestamp |
 | `auth_sessions` | `token_hash` unique | SHA-256 of the session token and its expiry |
 | `hospital_settings` | `setting_key` PK | Public details: name, phone, emergency number, email, address, parking, visiting times, visitor limit |
 
@@ -164,6 +165,11 @@ changes nothing: choose a free address for `ADMIN_EMAIL`.
 The whole migration runs under a MySQL advisory lock (`GET_LOCK('haven_schema_migration')`), so two
 instances starting at the same time cannot both run the schema upgrade or create two bootstrap
 administrators. See [`migrations/README.md`](migrations/README.md).
+
+The doctor workflow additions are applied automatically on the next backend start with
+`AUTO_MIGRATE=true`: nullable `patients.email` (unique when present), and nullable consultation
+`symptoms` and `prescription` fields. Existing rows are preserved. To apply manually, use
+`cd backend && java -cp "out;lib/*" tool.DbSetup`; do not import the historical `hospital_db.sql`.
 
 You can run the migration without starting the HTTP server:
 
@@ -242,7 +248,8 @@ and reports the conflict instead of silently changing its role or password.
 
 - There is no delete endpoint for patients or doctors in the application: doctors are deactivated and
   records are kept. Deleting rows directly can break the composite foreign keys.
-- Consultations are tied to a completed appointment and are unique per appointment.
+- Consultations are owned by the assigned doctor and patient. They may be linked to an appointment
+  when appropriate, but appointment_id is nullable; linked consultations remain unique per appointment.
 - `auth_sessions` can be pruned safely at any time; expired rows are ignored and removed on login.
   Doing so signs everyone out.
 - Never share a dump of this database publicly: even though passwords are hashed, it contains patient
