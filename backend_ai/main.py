@@ -22,8 +22,7 @@ from google.genai import types
 from pydantic import BaseModel, Field
 
 load_dotenv()
-
-MODEL = os.getenv("GEMINI_MODEL", "models/gemini-3.8-flash")
+MODEL = os.getenv("GEMINI_MODEL", "gemini-3.1-flash-lite")
 API_KEY = os.getenv("GEMINI_API_KEY")
 TIMEOUT_MS = int(os.getenv("GEMINI_TIMEOUT_MS", "30000"))
 if not 1 <= TIMEOUT_MS <= 30_000:
