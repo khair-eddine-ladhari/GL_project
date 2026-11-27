@@ -171,6 +171,26 @@ export function DoctorDataProvider({ children }) {
     [profile.visitLength],
   )
 
+  const addPatient = useCallback(async (data) => {
+    const saved = await api('/doctors/me/patients', {
+      method: 'POST',
+      body: data,
+    })
+    const patient = patientFromApi(saved)
+    const alreadyAssigned = patients.some((item) => item.id === patient.id)
+    setPatients((list) => list.some((item) => item.id === patient.id)
+      ? list.map((item) => item.id === patient.id ? patient : item)
+      : [...list, patient])
+    return { patient, alreadyAssigned }
+  }, [patients])
+
+  const deletePatient = useCallback(async (patientId) => {
+    await api(`/doctors/me/patients/${patientId}`, { method: 'DELETE' })
+    setPatients((list) => list.filter((patient) => patient.id !== patientId))
+    setAppointments((list) => list.filter((appointment) => appointment.patientId !== patientId))
+    setConsultations((list) => list.filter((consultation) => consultation.patientId !== patientId))
+  }, [])
+
   // Status-only changes use the status endpoint; a reschedule or patient change updates the booking.
   const updateAppointment = useCallback(async (id, patch) => {
     const keys = Object.keys(patch)
@@ -268,6 +288,8 @@ export function DoctorDataProvider({ children }) {
       setProfile,
       patchProfile,
       addAppointment,
+      addPatient,
+      deletePatient,
       updateAppointment,
       addConsultation,
       updateConsultation,
@@ -283,6 +305,8 @@ export function DoctorDataProvider({ children }) {
       setProfile,
       patchProfile,
       addAppointment,
+      addPatient,
+      deletePatient,
       updateAppointment,
       addConsultation,
       updateConsultation,

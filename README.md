@@ -548,8 +548,8 @@ meaningful status code. Protected routes need `Authorization: Bearer <token>`.
 | PATCH | `/auth/account` | staff | Update own name/email |
 | POST | `/auth/password` | staff | Change own password |
 | GET / PATCH | `/doctors/me` | doctor | Own profile and working hours |
-| GET | `/doctors/me/patients` | doctor | Assigned patients (`q` search) |
-| GET | `/doctors/me/patients/{id}` | doctor | One assigned patient |
+| GET / POST | `/doctors/me/patients` | doctor | List assigned patients / create and assign a patient |
+| GET / DELETE | `/doctors/me/patients/{id}` | doctor | View / permanently delete patient and linked records |
 | GET | `/doctors/me/patients/{id}/consultations` | doctor | That patient's consultation history |
 | GET / POST | `/doctors/me/appointments` | doctor | List (`from`, `to`, `status`) / book |
 | PUT | `/doctors/me/appointments/{id}` | doctor | Reschedule / change patient |
@@ -645,8 +645,9 @@ java -cp ".tmp\test-classes;backend\out;backend\lib/*" DoctorWorkflowTest
   hash, multiple administrators and two concurrent starts.
 - `HttpBodyTest` verifies that separate requests handled by one `HttpServer` context each parse their
   own JSON body.
-- `DoctorWorkflowTest` tests the authenticated booking and consultation APIs, including the 30-patient
-  cap, cross-doctor isolation, one-consultation-per-appointment and transaction rollback. It uses a
+- `DoctorWorkflowTest` tests the authenticated booking, consultation and patient deletion APIs,
+  including the 30-patient cap, cross-doctor isolation, one-consultation-per-appointment, transactional
+  deletion of associated clinical records and transaction rollback. It uses a
   disposable MySQL database at `WORKFLOW_TEST_MYSQL_HOST_PORT` (default `127.0.0.1:3307`) and removes
   only that uniquely named test database.
 

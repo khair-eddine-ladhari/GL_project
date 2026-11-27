@@ -241,6 +241,20 @@ Returns the updated doctor object.
 
 Patients assigned to the doctor, optionally filtered by name, HH id or phone.
 
+### `POST /doctors/me/patients`
+
+Creates a patient and assigns it to the authenticated doctor. Duplicate patients are reused when
+matched by case-insensitive name, birth date and phone. Emails must be unique: an email already used
+by any patient returns `409` rather than returning that patient's record. The doctor must remain
+active and may not exceed 30 assigned patients. Required fields: `firstName`, `lastName`, `birthDate`.
+Optional fields: `gender`, `phone`, `email`, `address`.
+
+### `DELETE /doctors/me/patients/{id}`
+
+Permanently deletes a patient assigned to the authenticated doctor, along with all of that patient's
+appointments, consultations, and assignments to every doctor. Returns `204`; returns `404` when the
+patient is not assigned to the requesting doctor. This operation is irreversible.
+
 ### `GET /doctors/me/patients/{id}`
 
 One assigned patient plus their consultation count. `404` if the patient is not assigned to the
@@ -260,10 +274,11 @@ That assigned patient's consultation history, newest first.
 ### `POST /doctors/me/appointments`
 
 Submit either an assigned patient or a new patient with one request. The doctor ID is derived from
-the authenticated session. New-patient duplicates are matched by email when supplied, or by
-case-insensitive name, birth date and phone; a matching patient is reused and assigned to the doctor.
-Assignments count toward the 30-patient limit. The patient, assignment and scheduled appointment are
-created atomically.
+the authenticated session. New-patient duplicates are matched by case-insensitive name, birth date
+and phone. A matching patient is reused and assigned to the doctor. Emails must be unique, so an
+email already used by any patient returns `409` instead of reusing that patient's record. Assignments
+count toward the 30-patient limit. The patient, assignment and scheduled appointment are created
+atomically.
 
 Existing patient:
 
@@ -478,8 +493,8 @@ Returns the saved settings. `400` for an invalid email, half-set visiting times 
 | PATCH | `/api/auth/account` | staff |
 | POST | `/api/auth/password` | staff |
 | GET, PATCH | `/api/doctors/me` | doctor |
-| GET | `/api/doctors/me/patients` | doctor |
-| GET | `/api/doctors/me/patients/{id}` | doctor |
+| GET, POST | `/api/doctors/me/patients` | doctor |
+| GET, DELETE | `/api/doctors/me/patients/{id}` | doctor |
 | GET | `/api/doctors/me/patients/{id}/consultations` | doctor |
 | GET, POST | `/api/doctors/me/appointments` | doctor |
 | PUT | `/api/doctors/me/appointments/{id}` | doctor |

@@ -18,6 +18,14 @@ import java.util.Map;
 public class PatientDAO {
 
     public static final int MAX_ACTIVE_PATIENTS_PER_DOCTOR = 30;
+    public static final class EmailAlreadyInUseException extends SQLException {
+        private static final long serialVersionUID = 1L;
+
+        public EmailAlreadyInUseException() {
+            super("That email is already used by another patient. Enter a unique email address.", "23000");
+        }
+    }
+
     private static final String COLUMNS =
         "p.id, p.first_name, p.last_name, p.birth_date, p.email, p.gender, p.phone, p.address";
     private static final String INSERT =
@@ -67,6 +75,63 @@ public class PatientDAO {
             st.setLong(2, patientId);
             try (ResultSet rs = st.executeQuery()) {
                 return rs.next() ? map(rs) : null;
+            }
+        }
+    }
+
+    /**
+     * Permanently deletes a patient and all associated clinical records.
+     *
+     * @return false when the patient is not assigned to the requesting doctor.
+     */
+    public boolean deleteForDoctor(long doctorId, long patientId) throws SQLException {
+        try (Connection con = DatabaseConnection.getConnection()) {
+            con.setAutoCommit(false);
+            try {
+                try (PreparedStatement patientLock = con.prepareStatement(
+                        "SELECT id FROM patients WHERE id = ? FOR UPDATE")) {
+                    patientLock.setLong(1, patientId);
+                    try (ResultSet rs = patientLock.executeQuery()) {
+                        if (!rs.next()) {
+                            con.rollback();
+                            return false;
+                        }
+                    }
+                }
+                if (!isAssigned(con, doctorId, patientId)) {
+                    con.rollback();
+                    return false;
+                }
+
+                try (PreparedStatement st = con.prepareStatement(
+                        "DELETE FROM consultations WHERE patient_id = ?")) {
+                    st.setLong(1, patientId);
+                    st.executeUpdate();
+                }
+                try (PreparedStatement st = con.prepareStatement(
+                        "DELETE FROM appointments WHERE patient_id = ?")) {
+                    st.setLong(1, patientId);
+                    st.executeUpdate();
+                }
+                try (PreparedStatement st = con.prepareStatement(
+                        "DELETE FROM doctor_patients WHERE patient_id = ?")) {
+                    st.setLong(1, patientId);
+                    st.executeUpdate();
+                }
+                try (PreparedStatement st = con.prepareStatement(
+                        "DELETE FROM patients WHERE id = ?")) {
+                    st.setLong(1, patientId);
+                    if (st.executeUpdate() != 1) {
+                        throw new SQLException("Patient disappeared during deletion.");
+                    }
+                }
+                con.commit();
+                return true;
+            } catch (SQLException | RuntimeException e) {
+                con.rollback();
+                throw e;
+            } finally {
+                con.setAutoCommit(true);
             }
         }
     }
@@ -177,19 +242,36 @@ public class PatientDAO {
                         }
                     }
                     if (assignedPatientCount(con, doctorId) >= MAX_ACTIVE_PATIENTS_PER_DOCTOR) {
+                        Long duplicateId = findDuplicate(con, firstName, lastName, birthDate, phone, email);
+                        if (duplicateId == null) {
+                            con.rollback();
+                            return -2;
+                        }
+                        if (isAssigned(con, doctorId, duplicateId)) {
+                            con.commit();
+                            return duplicateId;
+                        }
                         con.rollback();
                         return -2;
                     }
                 }
 
-                long patientId = insert(con, firstName, lastName, birthDate, gender, phone, address, email);
+                Long duplicateId = findDuplicate(con, firstName, lastName, birthDate, phone, email);
+                long patientId;
+                if (duplicateId != null) {
+                    patientId = duplicateId;
+                } else {
+                    patientId = insert(con, firstName, lastName, birthDate, gender, phone, address, email);
+                }
 
                 if (doctorId != null) {
-                    try (PreparedStatement st = con.prepareStatement(
-                            "INSERT INTO doctor_patients (doctor_id, patient_id) VALUES (?, ?)")) {
-                        st.setLong(1, doctorId);
-                        st.setLong(2, patientId);
-                        st.executeUpdate();
+                    if (!isAssigned(con, doctorId, patientId)) {
+                        try (PreparedStatement st = con.prepareStatement(
+                                "INSERT INTO doctor_patients (doctor_id, patient_id) VALUES (?, ?)")) {
+                            st.setLong(1, doctorId);
+                            st.setLong(2, patientId);
+                            st.executeUpdate();
+                        }
                     }
                 }
                 con.commit();
@@ -281,20 +363,27 @@ public class PatientDAO {
 
     static Long findDuplicate(Connection con, String firstName, String lastName, LocalDate birthDate,
                               String phone, String email) throws SQLException {
+        if (email != null) {
+            try (PreparedStatement st = con.prepareStatement(
+                    "SELECT id FROM patients WHERE email = ? LIMIT 1 FOR UPDATE")) {
+                st.setString(1, email);
+                try (ResultSet rs = st.executeQuery()) {
+                    if (rs.next()) throw new EmailAlreadyInUseException();
+                }
+            }
+        }
+
         String sql = """
             SELECT id FROM patients
-            WHERE (? IS NOT NULL AND email = ?)
-               OR (LOWER(first_name) = LOWER(?) AND LOWER(last_name) = LOWER(?)
-                   AND birth_date = ? AND phone <=> ?)
+            WHERE LOWER(first_name) = LOWER(?) AND LOWER(last_name) = LOWER(?)
+              AND birth_date = ? AND phone <=> ?
             ORDER BY id LIMIT 1 FOR UPDATE
             """;
         try (PreparedStatement st = con.prepareStatement(sql)) {
-            st.setString(1, email);
-            st.setString(2, email);
-            st.setString(3, firstName);
-            st.setString(4, lastName);
-            st.setDate(5, Date.valueOf(birthDate));
-            st.setString(6, phone);
+            st.setString(1, firstName);
+            st.setString(2, lastName);
+            st.setDate(3, Date.valueOf(birthDate));
+            st.setString(4, phone);
             try (ResultSet rs = st.executeQuery()) {
                 return rs.next() ? rs.getLong(1) : null;
             }

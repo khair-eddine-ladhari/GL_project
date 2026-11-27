@@ -78,6 +78,8 @@ public final class DoctorWorkflowTest {
             migrate();
             createAccounts();
             server = HospitalServer.start();
+            verifyDoctorPatientCreation();
+            verifyDoctorPatientDeletion();
             runBookingTests();
             verifyLegacyConsultationMigration();
             runConsultationTests();
@@ -132,6 +134,125 @@ public final class DoctorWorkflowTest {
             "workflow-test-admin").token();
     }
 
+    private static void verifyDoctorPatientCreation() throws Exception {
+        JsonObject body = new JsonObject();
+        body.addProperty("firstName", "Direct");
+        body.addProperty("lastName", "Patient");
+        body.addProperty("birthDate", "1992-05-10");
+        body.addProperty("gender", "Female");
+        body.addProperty("phone", "55123456");
+        body.addProperty("email", "direct-patient@haven.test");
+        body.addProperty("address", "Test address");
+
+        Response created = request("POST", "/api/doctors/me/patients", doctorToken, body);
+        JsonObject createdJson = JsonParser.parseString(created.body).getAsJsonObject();
+        check(created.status == 201
+                && createdJson.get("name").getAsString().equals("Direct Patient")
+                && createdJson.has("hhId"),
+            "doctor can create an assigned patient");
+
+        long patientId = createdJson.get("id").getAsLong();
+        check(new PatientDAO().getPatientById(doctorId, patientId) != null,
+            "created patient is assigned to the authenticated doctor");
+        Response assignedPatients = request("GET", "/api/doctors/me/patients", doctorToken, null);
+        check(assignedPatients.status == 200
+                && includesPatient(assignedPatients, patientId),
+            "new patient appears in the doctor's patient list");
+
+        long patientsBeforeDuplicateEmail = count("patients");
+        Response duplicate = request("POST", "/api/doctors/me/patients", doctorToken, body);
+        JsonObject duplicateJson = JsonParser.parseString(duplicate.body).getAsJsonObject();
+        check(duplicate.status == 409
+                && duplicateJson.get("error").getAsString().contains("email is already used")
+                && count("patients") == patientsBeforeDuplicateEmail,
+            "doctor patient creation clearly rejects an email already used by another patient");
+
+        JsonObject sameEmailDifferentPatient = body.deepCopy();
+        sameEmailDifferentPatient.addProperty("firstName", "Baha");
+        sameEmailDifferentPatient.addProperty("lastName", "Ladhari");
+        sameEmailDifferentPatient.addProperty("birthDate", "2000-12-12");
+        sameEmailDifferentPatient.addProperty("phone", "xxxx");
+        long patientsBeforeDifferentDetails = count("patients");
+        Response emailConflict = request("POST", "/api/doctors/me/patients",
+            doctorToken, sameEmailDifferentPatient);
+        check(emailConflict.status == 409
+                && JsonParser.parseString(emailConflict.body).getAsJsonObject()
+                    .get("error").getAsString().contains("email is already used")
+                && count("patients") == patientsBeforeDifferentDetails,
+            "same email with different patient details does not return the existing patient");
+
+        JsonObject demographicDuplicate = body.deepCopy();
+        demographicDuplicate.remove("email");
+        Response reusedByDemographics = request("POST", "/api/doctors/me/patients",
+            doctorToken, demographicDuplicate);
+        check(reusedByDemographics.status == 201
+                && JsonParser.parseString(reusedByDemographics.body).getAsJsonObject()
+                    .get("id").getAsLong() == patientId,
+            "duplicate patients without email are reused by matching demographics");
+
+        body.addProperty("email", "future-patient@haven.test");
+        body.addProperty("birthDate", "2030-01-01");
+        check(request("POST", "/api/doctors/me/patients", doctorToken, body).status == 400,
+            "doctor patient creation rejects future birth dates");
+    }
+
+    private static void verifyDoctorPatientDeletion() throws Exception {
+        PatientDAO patients = new PatientDAO();
+        long patientId = patients.createWithDoctor(
+            "Delete", "Target", LocalDate.of(1988, 3, 14), "Other", "55123457",
+            "Deletion test address", "delete-target@haven.test", doctorId);
+        check(patientId > 0 && patients.assignDoctor(patientId, secondDoctorId),
+            "deletion test patient is assigned to two doctors");
+
+        JsonObject firstBooking = new JsonObject();
+        firstBooking.addProperty("patientId", patientId);
+        firstBooking.addProperty("appointmentDate", "2027-01-13T10:00:00");
+        Response firstAppointment = request("POST", "/api/doctors/me/appointments", doctorToken, firstBooking);
+        JsonObject secondBooking = new JsonObject();
+        secondBooking.addProperty("patientId", patientId);
+        secondBooking.addProperty("appointmentDate", "2027-01-14T10:00:00");
+        Response secondAppointment = request("POST", "/api/doctors/me/appointments",
+            secondDoctorToken, secondBooking);
+        check(firstAppointment.status == 201 && secondAppointment.status == 201,
+            "deletion test patient has appointments for both assigned doctors");
+
+        long firstAppointmentId = JsonParser.parseString(firstAppointment.body)
+            .getAsJsonObject().get("id").getAsLong();
+        long secondAppointmentId = JsonParser.parseString(secondAppointment.body)
+            .getAsJsonObject().get("id").getAsLong();
+        Response firstConsultation = request("POST", "/api/doctors/me/consultations",
+            doctorToken, consultationBody(firstAppointmentId, "First symptoms", "First diagnosis"));
+        Response secondConsultation = request("POST", "/api/doctors/me/consultations",
+            secondDoctorToken, consultationBody(secondAppointmentId, "Second symptoms", "Second diagnosis"));
+        check(firstConsultation.status == 201 && secondConsultation.status == 201,
+            "deletion test patient has consultations for both assigned doctors");
+
+        long foreignPatientId = patients.createWithDoctor(
+            "Foreign", "Patient", LocalDate.of(1989, 6, 20), "Other", null,
+            null, "foreign-delete@haven.test", doctorId);
+        Response denied = request("DELETE", "/api/doctors/me/patients/" + foreignPatientId,
+            secondDoctorToken, null);
+        check(denied.status == 404 && patients.findById(foreignPatientId) != null,
+            "doctor cannot delete a patient who is not assigned to them");
+        check(request("DELETE", "/api/doctors/me/patients/" + patientId,
+                "invalid-workflow-token", null).status == 401,
+            "patient deletion requires authentication");
+
+        Response deleted = request("DELETE", "/api/doctors/me/patients/" + patientId, doctorToken, null);
+        check(deleted.status == 204, "assigned patient can be permanently deleted");
+        check(patients.findById(patientId) == null,
+            "permanent deletion removes the patient record");
+        check(!patientAssigned(doctorId, patientId) && !patientAssigned(secondDoctorId, patientId),
+            "permanent deletion removes all doctor assignments");
+        check(countForPatient("appointments", patientId) == 0
+                && countForPatient("consultations", patientId) == 0,
+            "permanent deletion removes all associated appointments and consultations");
+        check(patients.findById(foreignPatientId) != null,
+            "deleting another patient does not affect unrelated patient records");
+        check(request("DELETE", "/api/doctors/me/patients/" + patientId, doctorToken, null).status == 404,
+            "deleted patients are no longer available for deletion");
+    }
+
     private static void runBookingTests() throws Exception {
         long before = count("patients");
         JsonObject missing = new JsonObject();
@@ -170,12 +291,16 @@ public final class DoctorWorkflowTest {
 
         JsonObject duplicate = bookingBody("Different", "Name", "new-patient@haven.test",
             "2027-01-16T10:00:00", "Follow-up");
-        Response reused = request("POST", "/api/doctors/me/appointments", doctorToken, duplicate);
-        JsonObject reusedResult = JsonParser.parseString(reused.body).getAsJsonObject();
-        check(reused.status == 201 && !reusedResult.get("patientCreated").getAsBoolean(),
-            "matching patient email reuses the patient record");
-        check(reusedResult.get("patientId").getAsLong() == patientId,
-            "duplicate booking remains linked to the existing patient");
+        long patientsBeforeEmailConflict = count("patients");
+        long appointmentsBeforeEmailConflict = count("appointments");
+        Response emailConflict = request("POST", "/api/doctors/me/appointments", doctorToken, duplicate);
+        check(emailConflict.status == 409
+                && JsonParser.parseString(emailConflict.body).getAsJsonObject()
+                    .get("error").getAsString().contains("email is already used"),
+            "booking rejects an email already associated with a different patient");
+        check(count("patients") == patientsBeforeEmailConflict
+                && count("appointments") == appointmentsBeforeEmailConflict,
+            "email conflict creates neither a patient nor an appointment");
 
         JsonObject existing = new JsonObject();
         existing.addProperty("patientId", patientId);
@@ -421,10 +546,14 @@ public final class DoctorWorkflowTest {
 
     private static void runPatientLimitTest() throws Exception {
         PatientDAO patients = new PatientDAO();
-        for (int i = 0; i < 29; i++) {
+        long capacity = new DoctorDAO().countPatients(doctorId);
+        int i = 0;
+        while (capacity < 30) {
             long id = patients.create("Limit" + i, "Patient", LocalDate.of(1980, 1, 1),
                 null, null, null);
             check(patients.assignDoctor(id, doctorId), "test setup assigns patient within capacity");
+            capacity++;
+            i++;
         }
         check(new DoctorDAO().countPatients(doctorId) == 30, "doctor assignment count reaches 30");
         long before = count("patients");
@@ -457,6 +586,9 @@ public final class DoctorWorkflowTest {
     private static void verifyRoleSeparation() throws Exception {
         check(request("GET", "/api/doctors/me/appointments", adminToken, null).status == 403,
             "administrator session cannot access doctor-only endpoints");
+        check(request("DELETE", "/api/doctors/me/patients/" + scheduledPatientId,
+                adminToken, null).status == 403,
+            "administrator session cannot use the doctor patient deletion endpoint");
     }
 
     private static JsonObject bookingBody(String firstName, String lastName, String email,
@@ -511,6 +643,14 @@ public final class DoctorWorkflowTest {
         return false;
     }
 
+    private static boolean includesPatient(Response response, long patientId) {
+        JsonArray patients = JsonParser.parseString(response.body).getAsJsonArray();
+        for (JsonElement item : patients) {
+            if (item.getAsJsonObject().get("id").getAsLong() == patientId) return true;
+        }
+        return false;
+    }
+
     private static int appConfigPort() {
         return Integer.parseInt(System.getProperty("PORT"));
     }
@@ -535,6 +675,18 @@ public final class DoctorWorkflowTest {
              Statement st = con.createStatement();
              ResultSet rs = st.executeQuery("SELECT COUNT(*) FROM " + table)) {
             return rs.next() ? rs.getLong(1) : 0;
+        }
+    }
+
+    private static long countForPatient(String table, long patientId) throws SQLException {
+        if (!table.matches("[a-z_]+")) throw new IllegalArgumentException("Unexpected test table.");
+        try (Connection con = openDatabase();
+             PreparedStatement st = con.prepareStatement(
+                 "SELECT COUNT(*) FROM " + table + " WHERE patient_id = ?")) {
+            st.setLong(1, patientId);
+            try (ResultSet rs = st.executeQuery()) {
+                return rs.next() ? rs.getLong(1) : 0;
+            }
         }
     }
 

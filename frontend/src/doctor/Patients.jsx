@@ -4,16 +4,22 @@ import { useMemo, useState } from 'react'
 import Link from 'next/link'
 import { useDoctorData } from './DoctorData.jsx'
 import ConsultationModal from './ConsultationModal.jsx'
+import Modal from '../components/Modal.jsx'
 import { useToast } from '../components/Toast.jsx'
-import { Avatar, Button, EmptyState, PageHeader, Panel, SearchBox, buttonClass, cx, tbl } from '../components/ui.jsx'
+import { Avatar, Button, EmptyState, PageHeader, Panel, PillButton, SearchBox, buttonClass, cx, tbl } from '../components/ui.jsx'
 import { initials } from '../utils/date.js'
-import { EyeIcon, PlusIcon, SearchIcon } from '../components/Icons.jsx'
+import { EyeIcon, PlusIcon, SearchIcon, TrashIcon } from '../components/Icons.jsx'
+import AddPatientModal from './AddPatientModal.jsx'
 
 export default function Patients() {
-  const { patients } = useDoctorData()
+  const { patients, deletePatient } = useDoctorData()
   const toast = useToast()
   const [query, setQuery] = useState('')
   const [consultation, setConsultation] = useState({ open: false, patient: null, key: 0 })
+  const [addPatientOpen, setAddPatientOpen] = useState(false)
+  const [patientToDelete, setPatientToDelete] = useState(null)
+  const [deleting, setDeleting] = useState(false)
+  const [deleteError, setDeleteError] = useState('')
   const rows = useMemo(() => {
     const needle = query.trim().toLowerCase()
     return patients
@@ -27,6 +33,22 @@ export default function Patients() {
     setConsultation((current) => ({ open: true, patient, key: current.key + 1 }))
   }
 
+  const confirmDelete = async () => {
+    if (!patientToDelete || deleting) return
+    setDeleting(true)
+    setDeleteError('')
+    try {
+      await deletePatient(patientToDelete.id)
+      toast('Patient and related records permanently deleted.')
+      setPatientToDelete(null)
+    } catch (error) {
+      setDeleteError(error.message)
+      toast(error.message, { tone: 'error' })
+    } finally {
+      setDeleting(false)
+    }
+  }
+
   return (
     <div className="grid max-w-280 gap-6">
       <PageHeader
@@ -34,6 +56,10 @@ export default function Patients() {
         sub={`${rows.length}${query.trim() ? ` of ${patients.length}` : ''} assigned patients`}
       >
         <SearchBox value={query} onChange={setQuery} placeholder="Search patients" label="Search patients" />
+        <Button withRipple onClick={() => setAddPatientOpen(true)}>
+          <PlusIcon />
+          Add patient
+        </Button>
       </PageHeader>
 
       <Panel className="overflow-hidden p-0!">
@@ -79,6 +105,18 @@ export default function Patients() {
                           <PlusIcon width={18} height={18} />
                           New Consultation
                         </Button>
+                        <PillButton
+                          danger
+                          className="h-11 px-4.5 text-[0.875rem]"
+                          aria-label={`Delete ${patient.name}`}
+                          onClick={() => {
+                            setDeleteError('')
+                            setPatientToDelete(patient)
+                          }}
+                        >
+                          <TrashIcon width={18} height={18} />
+                          Delete
+                        </PillButton>
                       </span>
                     </td>
                   </tr>
@@ -101,6 +139,48 @@ export default function Patients() {
           onSaved={(message) => toast(message)}
         />
       )}
+      <AddPatientModal
+        open={addPatientOpen}
+        onClose={() => setAddPatientOpen(false)}
+        onSaved={(message) => {
+          setQuery('')
+          toast(message)
+        }}
+      />
+      <Modal
+        open={patientToDelete !== null}
+        onClose={() => {
+          if (!deleting) setPatientToDelete(null)
+        }}
+        title="Permanently delete patient?"
+        size="sm"
+        footer={
+          <>
+            <Button
+              variant="ghost"
+              onClick={() => setPatientToDelete(null)}
+              disabled={deleting}
+              data-autofocus
+            >
+              Keep patient
+            </Button>
+            <Button variant="danger" onClick={confirmDelete} disabled={deleting}>
+              {deleting ? 'Deleting…' : 'Delete permanently'}
+            </Button>
+          </>
+        }
+      >
+        {patientToDelete && (
+          <div className="grid gap-3">
+            <p className="leading-relaxed text-ink-soft">
+              This permanently deletes <strong className="text-ink">{patientToDelete.name}</strong>,
+              all of their appointments and consultations, and their assignments to every doctor.
+              This cannot be undone.
+            </p>
+            {deleteError && <p className="text-sm font-semibold text-er" role="alert">{deleteError}</p>}
+          </div>
+        )}
+      </Modal>
     </div>
   )
 }

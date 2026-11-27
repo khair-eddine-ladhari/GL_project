@@ -126,6 +126,8 @@ public final class HospitalServer {
             Http.error(ex, e.getStatus(), e.getMessage());
         } catch (AuthService.AuthException e) {
             Http.error(ex, e.getStatus(), e.getMessage());
+        } catch (PatientDAO.EmailAlreadyInUseException e) {
+            Http.error(ex, 409, e.getMessage());
         } catch (java.sql.SQLIntegrityConstraintViolationException e) {
             Http.error(ex, 409, "That value is already used or refers to a missing record.");
         } catch (java.sql.SQLException e) {
@@ -163,6 +165,9 @@ public final class HospitalServer {
         routes.add(new Route("GET", pattern("/api/doctors/me"), DOCTOR, HospitalServer::doctorProfile));
         routes.add(new Route("PATCH", pattern("/api/doctors/me"), DOCTOR, HospitalServer::updateDoctorProfile));
         routes.add(new Route("GET", pattern("/api/doctors/me/patients"), DOCTOR, HospitalServer::doctorPatients));
+        routes.add(new Route("POST", pattern("/api/doctors/me/patients"), DOCTOR, HospitalServer::createDoctorPatient));
+        routes.add(new Route("DELETE", pattern("/api/doctors/me/patients/(\\d+)"), DOCTOR,
+            HospitalServer::deleteDoctorPatient));
         routes.add(new Route("GET", pattern("/api/doctors/me/patients/(\\d+)"), DOCTOR, HospitalServer::doctorPatient));
         routes.add(new Route("GET", pattern("/api/doctors/me/patients/(\\d+)/consultations"), DOCTOR,
             HospitalServer::patientConsultations));
@@ -373,6 +378,35 @@ public final class HospitalServer {
         return rows;
     }
 
+    private static Object createDoctorPatient(HttpExchange ex, Matcher path, Session session) throws Exception {
+        Doctor doctor = requireDoctor(session);
+        JsonObject body = Http.body(ex);
+        String firstName = Http.requiredString(body, "firstName", "First name", 50);
+        String lastName = Http.requiredString(body, "lastName", "Last name", 50);
+        LocalDate birthDate = Http.date(body, "birthDate", "Birth date");
+        String email = Http.email(body, "email", "Email", false);
+        String gender = Http.optionalString(body, "gender", "Gender", 20);
+        String phone = Http.optionalString(body, "phone", "Phone", 20);
+        String address = Http.optionalString(body, "address", "Address", 255);
+
+        if (birthDate.isAfter(LocalDate.now())) {
+            throw ApiException.badRequest("Birth date cannot be in the future.");
+        }
+
+        long id = PATIENTS.createWithDoctor(
+            firstName, lastName, birthDate, gender, phone, address, email, (long) doctor.getId());
+        if (id == -2) {
+            throw ApiException.conflict("A doctor can have at most 30 assigned active patients.");
+        }
+        if (id < 0) {
+            throw ApiException.forbidden("This doctor profile is not active.");
+        }
+
+        Patient patient = PATIENTS.getPatientById(doctor.getId(), id);
+        if (patient == null) throw ApiException.notFound("Patient could not be assigned.");
+        return new Http.Response(201, patientJson(patient));
+    }
+
     private static Object doctorPatient(HttpExchange ex, Matcher path, Session session) throws Exception {
         Doctor doctor = requireDoctor(session);
         long patientId = Long.parseLong(Http.pathParam(path, 1));
@@ -381,6 +415,15 @@ public final class HospitalServer {
         Map<String, Object> json = patientJson(patient);
         json.put("consultations", CONSULTATIONS.getConsultationHistory(doctor.getId(), patientId).size());
         return json;
+    }
+
+    private static Object deleteDoctorPatient(HttpExchange ex, Matcher path, Session session) throws Exception {
+        Doctor doctor = requireDoctor(session);
+        long patientId = Long.parseLong(Http.pathParam(path, 1));
+        if (!PATIENTS.deleteForDoctor(doctor.getId(), patientId)) {
+            throw ApiException.notFound("Patient not found.");
+        }
+        return Http.Response.noContent();
     }
 
     private static Object patientConsultations(HttpExchange ex, Matcher path, Session session) throws Exception {
