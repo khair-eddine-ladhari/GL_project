@@ -5,9 +5,9 @@ import Link from 'next/link'
 import { useDoctorData } from './DoctorData.jsx'
 import ConsultationModal from './ConsultationModal.jsx'
 import { useToast } from '../components/Toast.jsx'
-import { Avatar, Button, EmptyState, PageHeader, Panel, SearchBox, tbl } from '../components/ui.jsx'
+import { Avatar, Button, EmptyState, PageHeader, Panel, SearchBox, buttonClass, cx, tbl } from '../components/ui.jsx'
 import { initials } from '../utils/date.js'
-import { SearchIcon } from '../components/Icons.jsx'
+import { EyeIcon, PlusIcon, SearchIcon } from '../components/Icons.jsx'
 
 export default function Patients() {
   const { patients } = useDoctorData()
@@ -45,7 +45,7 @@ export default function Patients() {
                   <th className={tbl.th}>Patient</th>
                   <th className={tbl.th}>Phone</th>
                   <th className={tbl.th}>Email</th>
-                  <th className={tbl.th}>Actions</th>
+                  <th className={cx(tbl.th, 'pr-6 text-right max-md:text-left')}>Actions</th>
                 </tr>
               </thead>
               <tbody className={tbl.tbody}>
@@ -62,12 +62,21 @@ export default function Patients() {
                     </td>
                     <td className={tbl.td}>{patient.phone || '—'}</td>
                     <td className={tbl.td}>{patient.email || '—'}</td>
-                    <td className={tbl.actions}>
-                      <span className="inline-flex items-center gap-3">
-                        <Link className="font-bold text-primary hover:underline" href={`/doctor/patients/${patient.id}`}>
-                          View patient
+                    <td className={cx(tbl.td, tbl.actions, 'pr-6 align-middle')}>
+                      <span className="inline-flex flex-wrap items-center justify-end gap-3 max-md:justify-start">
+                        <Link
+                          className={buttonClass('outline', 'h-11 px-4.5 text-[0.875rem] font-bold whitespace-nowrap')}
+                          href={`/doctor/patients/${patient.id}`}
+                        >
+                          <EyeIcon width={18} height={18} />
+                          View Patient
                         </Link>
-                        <Button variant="ghost" onClick={() => openConsultation(patient)}>
+                        <Button
+                          variant="primary"
+                          className="h-11 px-4.5 text-[0.875rem] whitespace-nowrap"
+                          onClick={() => openConsultation(patient)}
+                        >
+                          <PlusIcon width={18} height={18} />
                           New Consultation
                         </Button>
                       </span>
